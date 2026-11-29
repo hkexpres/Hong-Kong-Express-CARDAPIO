@@ -799,6 +799,14 @@ input[type="number"]{-moz-appearance:textfield}
         <canvas id="lineChart"></canvas>
       </div>
     </div>
+
+    <!-- DESTAQUES DO TRIMESTRE -->
+    <div class="chart-card" style="margin-top:16px">
+      <div class="chart-card-header">
+        <div class="chart-card-title">🏆 Destaques do Trimestre <span id="trimLabel" style="color:var(--gray);font-weight:400;font-size:12px"></span></div>
+      </div>
+      <div id="trimDestaques" style="margin-top:6px"></div>
+    </div>
   </div>
 
   <!-- HOJE -->
@@ -1675,6 +1683,7 @@ async function loadDashboard() {
 
     allDashboardOrders = orders
     buildLineChart(orders, 12)
+    renderTrimestre(orders)   // destaques do trimestre: melhores semanas + mês + ranking
   } catch(e) {
     console.error('Dashboard error:', e)
   }
@@ -1742,6 +1751,68 @@ function calcGroups(orders) {
     totalPlatos += countPorcoes(o.items)
   })
   return { groups, totalPlatos, totalPratos, totalBRL }
+}
+
+// Destaques do trimestre: 2 melhores semanas + melhor mês (faturamento), com
+// pedidos, pratos (à la carte + combos) e produtos. Trimestre = calendário atual.
+function renderTrimestre(orders) {
+  const host = document.getElementById('trimDestaques')
+  const lbl  = document.getElementById('trimLabel')
+  if (!host) return
+  const MES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
+  const now = new Date()
+  const qIdx = Math.floor(now.getMonth() / 3)                 // 0..3
+  const qStart = new Date(now.getFullYear(), qIdx * 3, 1)
+  if (lbl) lbl.textContent = `· T${qIdx + 1} ${now.getFullYear()} (${MES[qIdx*3]}–${MES[qIdx*3+2]})`
+
+  const qOrders = (orders || []).filter(o => o.createdAt && o.createdAt.toDate() >= qStart)
+  if (!qOrders.length) { host.innerHTML = '<div style="color:var(--gray2);font-size:13px;padding:14px 0">Sem vendas neste trimestre ainda.</div>'; return }
+
+  const monday = d => { const x = new Date(d); const dow = x.getDay() === 0 ? 6 : x.getDay() - 1; x.setDate(x.getDate() - dow); x.setHours(0,0,0,0); return x }
+  const weeks = {}, months = {}
+  qOrders.forEach(o => {
+    const d = o.createdAt.toDate()
+    const wk = isoDate(monday(d));                    (weeks[wk]  = weeks[wk]  || []).push(o)
+    const mk = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; (months[mk] = months[mk] || []).push(o)
+  })
+  const rankProdutos = list => {
+    const m = {}
+    ;(list || []).forEach(o => (o.items || []).forEach(it => { const n = canonicalPlateName(it.sku, it.name); m[n] = (m[n] || 0) + (it.qty || 0) }))
+    return Object.entries(m).map(([name, qty]) => ({ name, qty })).sort((a, b) => b.qty - a.qty)
+  }
+  const metrics = list => {
+    const g = calcGroups(list)
+    return { fat: list.reduce((a, o) => a + (o.total || 0), 0), ped: list.length, pratos: g.totalPratos, produtos: g.totalPlatos, rank: rankProdutos(list) }
+  }
+  const topWeeks = Object.entries(weeks).map(([k, v]) => ({ k, m: metrics(v) })).sort((a, b) => b.m.fat - a.m.fat).slice(0, 2)
+  const bestMonth = Object.entries(months).map(([k, v]) => ({ k, m: metrics(v) })).sort((a, b) => b.m.fat - a.m.fat)[0]
+
+  const fdm = dt => `${String(dt.getDate()).padStart(2,'0')}/${String(dt.getMonth()+1).padStart(2,'0')}`
+  const weekLabel = iso => { const s = new Date(iso + 'T00:00:00'); const e = new Date(s); e.setDate(s.getDate() + 6); return `${fdm(s)} – ${fdm(e)}` }
+  const monthLabel = mk => { const [y, m] = mk.split('-'); return `${MES[+m - 1]} ${y}` }
+
+  const card = (titulo, sub, m, color) => `
+    <div style="background:#1a1a1a;border:1px solid ${color}44;border-left:3px solid ${color};border-radius:10px;padding:12px 14px">
+      <div style="font-size:11px;color:var(--gray);text-transform:uppercase;letter-spacing:.04em">${titulo}</div>
+      <div style="font-size:13px;color:var(--white);font-weight:700;margin:2px 0 8px">${sub}</div>
+      <div style="font-size:22px;font-weight:900;color:${color}">${fmtBRL(m.fat)}</div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:#CCC">
+        <span>🧾 <b>${m.ped}</b> pedidos</span>
+        <span>🍽️ <b>${m.pratos}</b> pratos</span>
+        <span>📦 <b>${m.produtos}</b> produtos</span>
+      </div>
+      <div style="margin-top:10px;border-top:1px solid #2a2a2a;padding-top:8px">
+        <div style="font-size:10px;color:var(--gray);text-transform:uppercase;letter-spacing:.04em;margin-bottom:5px">Ranking de produtos</div>
+        ${m.rank.slice(0, 6).map((p, i) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:#D0D0D0;padding:1.5px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${i + 1}. ${p.name}</span><span style="color:var(--white);font-weight:700">${p.qty}</span></div>`).join('')}
+        ${m.rank.length > 6 ? `<div style="font-size:10px;color:var(--gray2);margin-top:3px">+${m.rank.length - 6} outros produtos</div>` : ''}
+      </div>
+    </div>`
+
+  host.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+      ${topWeeks[0] ? card('🥇 Melhor semana', weekLabel(topWeeks[0].k), topWeeks[0].m, '#F0E870') : ''}
+      ${topWeeks[1] ? card('🥈 2ª melhor semana', weekLabel(topWeeks[1].k), topWeeks[1].m, '#7DB3FF') : ''}
+      ${bestMonth ? card('📅 Melhor mês', monthLabel(bestMonth.k), bestMonth.m, '#81C784') : ''}
+    </div>`
 }
 
 // Badge comparativo do faturamento (atual vs anterior) no card do donut.
