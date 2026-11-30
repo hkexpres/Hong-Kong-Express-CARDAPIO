@@ -1310,6 +1310,8 @@ function classifyItem(name) {
 
 // ── DISH GROUPING (donas dashboard) ──
 // Agrupamento por SKU (fonte de verdade). O prefixo do SKU define a família.
+// SKUs renomeados: pedidos históricos com o código antigo resolvem para o produto novo.
+const SKU_ALIAS = { 'AGP-MST': 'AGP-MST2', 'KP-MST': 'KP-MST2' }
 const SKU_GROUP = [
   [/^CF-/,       'Chow Fan'],
   [/^CM-/,       'Chow Mein'],
@@ -6092,7 +6094,11 @@ const IFOOD_SKU_MAP_NORM = Object.fromEntries(
 // Match an order item to a catalog product.
 // Order of preference: item.sku → product name → iFood name map → SKU in name field → normalizado.
 function findProduct(item, prodBySku, prodByName) {
-  if (item.sku && prodBySku[item.sku]) return prodBySku[item.sku]
+  if (item.sku) {
+    if (prodBySku[item.sku]) return prodBySku[item.sku]
+    const alias = SKU_ALIAS[item.sku.toUpperCase()]   // SKU renomeado (ex. AGP-MST → AGP-MST2)
+    if (alias && prodBySku[alias]) return prodBySku[alias]
+  }
   // Normaliza: minúsculas + colapsa espaços múltiplos ("AGRIPICANTE  · Porco" → "agripicante · porco")
   const nameKey = (item.name || '').toLowerCase().replace(/\s+/g, ' ').trim()
   if (prodByName[nameKey]) return prodByName[nameKey]
