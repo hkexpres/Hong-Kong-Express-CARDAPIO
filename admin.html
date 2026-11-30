@@ -1083,20 +1083,10 @@ input[type="number"]{-moz-appearance:textfield}
   <div class="tab-content" id="tab-fichas" style="display:none">
     <div class="fin-config-card">
       <div class="fin-config-title">Fichas Técnicas</div>
-      <div class="fin-config-sub">Defina quanto de cada insumo leva cada prato (g / ml / unidade). Selecione um prato ou acompanhamento no menu abaixo para criar ou editar sua ficha. Os combos calculam-se automaticamente a partir das fichas dos pratos que os compõem.</div>
-      <div class="manual-row">
-        <label>Prato / Acompanhamento
-          <div style="position:relative">
-            <input type="search" id="fichaProdSearch" class="art-inp" style="width:100%;margin-bottom:6px" placeholder="🔎 Buscar ficha… (nome ou SKU)" autocomplete="off"
-              oninput="onFichaSearchInput()" onkeydown="onFichaSearchKey(event)" onfocus="onFichaSearchInput()" onblur="setTimeout(hideFichaSuggest,120)">
-            <div id="fichaProdSuggest" class="ficha-suggest" style="display:none"></div>
-          </div>
-          <select id="fichaProdSelect" class="art-inp" style="width:100%">
-            <option value="">Carregando…</option>
-          </select>
-        </label>
-      </div>
-      <div id="fichaMissingBanner" style="margin-top:12px"></div>
+      <div class="fin-config-sub">Clique num prato para abrir sua ficha. O <b>CMV</b> (custo ÷ preço) tem semáforo: 🟢 saudável ≤34% · 🟡 atenção até 40% · 🔴 alto. Busque por nome, SKU ou família. Combos calculam-se das fichas dos pratos.</div>
+      <input type="search" id="fichaListSearch" class="art-inp" style="width:100%;margin:6px 0 10px" placeholder="🔎 Buscar por nome, SKU ou família (ex.: Agripicante · AGP · Misto)…" autocomplete="off" oninput="renderFichaList()">
+      <div id="fichaMissingBanner" style="margin-bottom:10px"></div>
+      <div id="fichaList"></div>
     </div>
 
     <div class="fin-config-card" id="fichaEditorCard" style="display:none">
@@ -5191,11 +5181,9 @@ function renderFichaMissingBanner() {
 }
 
 function selectFichaProduct(id) {
-  const sel = document.getElementById('fichaProdSelect')
-  sel.value = id
-  onFichaProdChange()
-  const card = document.getElementById('fichaEditorCard')
-  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (fichaCurrentId !== id) toggleFichaRow(id)   // abre a linha (se já aberta, mantém)
+  const row = document.querySelector(`.ficha-acc[data-id="${id}"]`)
+  if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 // Lightweight badge refresh at startup (before the Fichas tab is opened).
@@ -5215,20 +5203,77 @@ async function refreshFichaBadge() {
   } catch (e) { /* silent — badge is best-effort */ }
 }
 
-function renderFichaProdSelect() {
-  const sel = document.getElementById('fichaProdSelect')
-  const q = (document.getElementById('fichaProdSearch')?.value || '').trim().toLowerCase()
-  const list = q
-    ? fichaProducts.filter(p => `${p.name || ''} ${p.sku || ''}`.toLowerCase().includes(q))
-    : fichaProducts
-  const placeholder = list.length
-    ? '<option value="">— Selecione um prato —</option>'
-    : '<option value="">— Nenhuma ficha encontrada —</option>'
-  sel.innerHTML = placeholder +
-    list.map(p => {
-      const has = fichaMap[p.id] && (fichaMap[p.id].lines || []).length
-      return `<option value="${p.id}">${has ? '✓ ' : '○ '}${(p.name || '').replace(/"/g, '&quot;')}${p.active === false ? ' — pausado' : ''}</option>`
-    }).join('')
+// CMV do prato = custo da ficha ÷ preço de venda, com semáforo (🟢 ≤34% · 🟡 ≤40% · 🔴 >40%)
+function fichaCmvInfo(p) {
+  const lines = (fichaMap[p.id] && fichaMap[p.id].lines) || []
+  if (!lines.length) return { has: false, html: '<span style="color:#F0C060;font-size:11px">○ sem ficha</span>' }
+  const cost  = fichaCostOf(lines)
+  const price = p.price || 0
+  if (!price) return { has: true, html: `<span style="color:#888;font-size:11px">Custo ${fmtBRL(cost)}</span>` }
+  const cmv   = cost / price * 100
+  const color = cmv <= 34 ? 'var(--green2)' : cmv <= 40 ? 'var(--yellow)' : '#F44336'
+  const dot   = cmv <= 34 ? '🟢' : cmv <= 40 ? '🟡' : '🔴'
+  return { has: true, html: `<span style="color:${color};font-weight:700;font-size:12px" title="Custo ${fmtBRL(cost)} ÷ preço ${fmtBRL(price)}">${dot} CMV ${cmv.toFixed(0)}%</span>` }
+}
+
+// Lista de fichas (sempre visível) com busca por nome/SKU/família e expandir inline.
+function renderFichaList() {
+  const host = document.getElementById('fichaList')
+  if (!host) return
+  // Tira o editor da lista antes de reconstruir (senão o innerHTML o destrói)
+  const ed = document.getElementById('fichaEditorCard')
+  const tab = document.getElementById('tab-fichas')
+  if (ed && tab && ed.parentElement !== tab) { ed.style.display = 'none'; tab.appendChild(ed) }
+
+  const q = (document.getElementById('fichaListSearch')?.value || '').trim().toLowerCase()
+  const list = fichaProducts.filter(p => {
+    if (!q) return true
+    return `${p.name || ''} ${p.sku || ''} ${p.family || ''}`.toLowerCase().includes(q)
+  })
+  if (!list.length) { host.innerHTML = '<div style="color:var(--gray2);font-size:13px;padding:16px 0;text-align:center">Nenhuma ficha encontrada.</div>'; return }
+
+  host.innerHTML = list.map(p => {
+    const info = fichaCmvInfo(p)
+    const open = p.id === fichaCurrentId
+    const safeId = p.id.replace(/'/g, "\\'")
+    const paused = p.active === false ? ' <span style="color:#888;font-size:11px">— pausado</span>' : ''
+    return `<div class="ficha-acc" data-id="${p.id}" style="border:1px solid ${open ? 'rgba(240,232,112,.35)' : 'rgba(255,255,255,.07)'};border-radius:10px;margin-bottom:6px;overflow:hidden;background:${open ? 'rgba(240,232,112,.05)' : '#171717'}">
+        <div onclick="toggleFichaRow('${safeId}')" style="display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer">
+          <span style="color:var(--yellow);width:12px">${open ? '▾' : '▸'}</span>
+          <span style="flex:1;color:var(--white);font-weight:600;font-size:14px">${(p.name || '').replace(/</g, '&lt;')}${paused}</span>
+          <span>${info.html}</span>
+        </div>
+        <div class="ficha-acc-body" id="fichaBody-${p.id}"></div>
+      </div>`
+  }).join('')
+
+  // Reinsere o editor dentro da linha aberta
+  if (fichaCurrentId && ed) {
+    const body = document.getElementById('fichaBody-' + fichaCurrentId)
+    if (body) { body.appendChild(ed); ed.style.display = 'block' }
+  }
+}
+function renderFichaProdSelect() { renderFichaList() }   // alias: chamadas antigas renderizam a lista
+
+function toggleFichaRow(id) {
+  const tab = document.getElementById('tab-fichas')
+  const ed  = document.getElementById('fichaEditorCard')
+  if (fichaCurrentId === id) {   // já aberta → colapsa
+    fichaCurrentId = null
+    if (ed && tab) { ed.style.display = 'none'; tab.appendChild(ed) }
+    renderFichaList()
+    return
+  }
+  fichaCurrentId = id
+  const prod = fichaProducts.find(p => p.id === id)
+  document.getElementById('fichaEditorTitle').textContent = 'Ficha: ' + (prod ? prod.name : '')
+  const existing = fichaMap[id]
+  fichaDraft = existing ? (existing.lines || []).map(l => ({ ...l })) : []
+  const delBtn = document.getElementById('fichaDeleteBtn')
+  if (delBtn) delBtn.style.display = (existing && (existing.lines || []).length) ? 'inline-block' : 'none'
+  renderFichaCopySelect()
+  renderFichaLines()
+  renderFichaList()   // move o editor para dentro desta linha
 }
 
 // ── Autocomplete de fichas: sugestões clicáveis ao digitar (sem abrir o <select>) ──
@@ -5376,9 +5421,8 @@ async function deleteFicha() {
     delete fichaMap[fichaCurrentId]
     fichaDraft = []
     renderFichaLines()
-    renderFichaProdSelect()
     renderFichaMissingBanner()
-    document.getElementById('fichaProdSelect').value = fichaCurrentId
+    renderFichaList()
     const delBtn = document.getElementById('fichaDeleteBtn')
     if (delBtn) delBtn.style.display = 'none'
   } catch (e) { alert('Erro ao eliminar ficha: ' + e.message) }
@@ -5425,7 +5469,17 @@ function renderFichaLines() {
     </tr>`
   }).join('') +
     `<tr style="border-top:2px solid #333"><td colspan="3" style="text-align:right;font-weight:700">Custo total da ficha →</td>
-     <td style="text-align:right;font-weight:700;color:var(--green2)">${fmtBRL(total)}</td><td></td></tr>`
+     <td style="text-align:right;font-weight:700;color:var(--green2)">${fmtBRL(total)}</td><td></td></tr>` +
+    (() => {
+      const prod = fichaProducts.find(p => p.id === fichaCurrentId)
+      const price = prod ? (prod.price || 0) : 0
+      if (!price) return `<tr><td colspan="3" style="text-align:right;color:#888;font-size:12px">CMV →</td><td style="text-align:right;color:#888;font-size:12px">sem preço</td><td></td></tr>`
+      const cmv = total / price * 100
+      const color = cmv <= 34 ? 'var(--green2)' : cmv <= 40 ? 'var(--yellow)' : '#F44336'
+      const dot = cmv <= 34 ? '🟢' : cmv <= 40 ? '🟡' : '🔴'
+      return `<tr><td colspan="3" style="text-align:right;font-weight:700">CMV (custo ÷ preço ${fmtBRL(price)}) →</td>
+        <td style="text-align:right;font-weight:900;color:${color}" title="Custo de produção sobre o preço de venda. Saudável ≤34%.">${dot} ${cmv.toFixed(0)}%</td><td></td></tr>`
+    })()
 }
 
 function updateFichaQty(idx, val) {
@@ -5523,9 +5577,8 @@ async function saveFicha() {
         alert('A ficha foi salva, mas não consegui gravar o custo no produto:\n' + (e2 && e2.message))
       }
     }
-    renderFichaProdSelect()
     renderFichaMissingBanner()
-    document.getElementById('fichaProdSelect').value = fichaCurrentId
+    renderFichaList()
     const delBtn = document.getElementById('fichaDeleteBtn')
     if (delBtn) delBtn.style.display = lines.length ? 'inline-block' : 'none'
     const msg = document.getElementById('fichaSavedMsg')
@@ -5539,22 +5592,22 @@ async function saveFicha() {
 }
 
 async function initFichas() {
-  const sel = document.getElementById('fichaProdSelect')
-  sel.innerHTML = '<option value="">Carregando…</option>'
+  const host = document.getElementById('fichaList')
+  if (host) host.innerHTML = '<div style="color:#555;padding:16px;text-align:center">Carregando…</div>'
   try {
     await loadFichasData()
-    renderFichaProdSelect()
     renderFichaInsSelect()
+    fichaCurrentId = null
+    const ed = document.getElementById('fichaEditorCard')
+    const tab = document.getElementById('tab-fichas')
+    if (ed && tab) { ed.style.display = 'none'; tab.appendChild(ed) }
     renderFichaMissingBanner()
-    document.getElementById('fichaEditorCard').style.display = 'none'
-    sel.onchange = onFichaProdChange
-    const search = document.getElementById('fichaProdSearch')
-    if (search) search.value = ''
-    hideFichaSuggest()
+    const search = document.getElementById('fichaListSearch'); if (search) search.value = ''
+    renderFichaList()
     document.getElementById('fichaInsSelect').onchange = updateFichaUnitHint
   } catch (e) {
     console.error('Fichas load error:', e)
-    sel.innerHTML = `<option value="">Erro: ${e.message}</option>`
+    if (host) host.innerHTML = `<div style="color:#F44336;padding:16px">Erro: ${e.message}</div>`
   }
 }
 
