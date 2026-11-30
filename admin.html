@@ -5403,18 +5403,22 @@ function renderFichaLines() {
     const type = ins ? (INS_TYPE_LABELS[ins.type] || ins.type) : '—'
     const unit = ins ? ins.unit : ''
     const rend = insRend(ins)
-    const lineCost = insNet(ins) * ((l.qty || 0) / rend)   // custo líquido (merma aplicada)
+    const mPct = insMerma(ins)
+    const lineCost = insNet(ins) * ((l.qty || 0) / rend)   // custo líquido (merma + peso cru)
     total += lineCost
-    const rendTag = rend !== 1 ? `<span style="color:#7DB3FF;font-size:10px" title="Fator de cocção ${rend}× — custo sobre o peso cru (${((l.qty||0)/rend).toFixed(0)} ${unit} cru)"> ÷${rend}</span>` : ''
-    const mermaTag = insMerma(ins) ? `<span style="color:#F0A860;font-size:10px" title="Merma ${insMerma(ins)}% — custo líquido já aplicado"> +merma ${insMerma(ins)}%</span>` : ''
+    // Os ajustes (cocção/merma) afetam SÓ o custo — a quantidade é o peso de montagem do prato.
+    const adj = []
+    if (rend !== 1) adj.push(`peso cru ÷${rend} = ${((l.qty||0)/rend).toFixed(0)} ${unit}`)
+    if (mPct) adj.push(`merma ${mPct}%`)
+    const liqBadge = adj.length ? `<span style="color:#F0A860;font-size:10px;cursor:help" title="Custo líquido — inclui ${adj.join(' + ')}"> líq.</span>` : ''
     return `<tr>
       <td style="min-width:180px">${name}</td>
       <td>${type}</td>
       <td style="text-align:right">
         <input class="art-inp" type="number" min="0" step="1" value="${l.qty}" style="width:90px;text-align:right"
-               onchange="updateFichaQty(${idx}, this.value)"> ${unit}${rendTag}${mermaTag}
+               onchange="updateFichaQty(${idx}, this.value)"> ${unit}
       </td>
-      <td style="text-align:right;color:#aaa;white-space:nowrap">${fmtBRL(lineCost)}</td>
+      <td style="text-align:right;white-space:nowrap"><span style="color:#aaa">${fmtBRL(lineCost)}</span>${liqBadge}</td>
       <td><button class="art-btn art-btn-danger" style="padding:5px 10px;font-size:12px" onclick="removeFichaLine(${idx})">✕</button></td>
     </tr>`
   }).join('') +
