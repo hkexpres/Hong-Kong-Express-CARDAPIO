@@ -1049,10 +1049,12 @@ input[type="number"]{-moz-appearance:textfield}
             <th>Unidade</th>
             <th style="text-align:right">Custo granel R$</th>
             <th style="text-align:center" title="Fator de cocção (cozido ÷ cru). Ex.: arroz e macarrão incham ~2,2× ao cozinhar. A ficha guarda o peso cozido, mas o custo usa o cru. 1 = não altera.">Rend. ⓘ</th>
+            <th style="text-align:center" title="Desperdício na preparação (cascas, aparas, folhas). O custo real usa o valor líquido = bruto ÷ (1 − merma%). 0 = sem merma.">Merma % ⓘ</th>
+            <th style="text-align:right" title="Custo real por unidade usável = custo granel ÷ (1 − merma%). É o que a ficha técnica usa para o CMV.">Custo líq. ⓘ</th>
             <th style="text-align:center">Status</th>
             <th></th>
           </tr></thead>
-          <tbody id="insTableBody"><tr><td colspan="7" style="color:#555;padding:20px;text-align:center">Carregando…</td></tr></tbody>
+          <tbody id="insTableBody"><tr><td colspan="9" style="color:#555;padding:20px;text-align:center">Carregando…</td></tr></tbody>
         </table>
       </div>
       <div style="margin-top:14px;display:flex;align-items:center;gap:14px">
@@ -3410,6 +3412,11 @@ async function loadFinancas() {
 // cru = cozido ÷ rendimento. rendimento = 1 (default) não altera nada.
 function insRend(ins) { return (ins && ins.rendimento > 0) ? ins.rendimento : 1 }
 
+// Merma/desperdício: % que se descarta na preparação (cascas, aparas). O custo real
+// usa o valor LÍQUIDO por unidade usável = bruto ÷ (1 − merma%). 0 = sem merma.
+function insMerma(ins) { const m = ins ? Number(ins.merma) : 0; return (!isNaN(m) && m > 0 && m < 100) ? m : 0 }
+function insNet(ins)   { return (ins ? (ins.costPerUnit || 0) : 0) / (1 - insMerma(ins) / 100) }
+
 function calcOrderFinance(order, prodBySku, prodByName, fichaByProdId, insumoMap) {
   let receita = 0, custo = 0
   const items = []
@@ -3423,7 +3430,7 @@ function calcOrderFinance(order, prodBySku, prodByName, fichaByProdId, insumoMap
       hasFicha = true
       lines.forEach(({ insumoId, qty }) => {
         const ins = insumoMap[insumoId]
-        if (ins) c += (qty / insRend(ins)) * (ins.costPerUnit || 0)
+        if (ins) c += (qty / insRend(ins)) * insNet(ins)   // custo líquido (merma aplicada)
       })
     } else if (prod && prod.cost) {
       // Fallback: product.cost from catalog (bebidas, molhos, items without ficha)
@@ -3441,7 +3448,7 @@ function calcOrderFinance(order, prodBySku, prodByName, fichaByProdId, insumoMap
   // Per-order insumos (bolsa de papel etc.): 1× per order
   let perOrderCost = 0
   Object.values(insumoMap).forEach(ins => {
-    if (ins.perOrder) perOrderCost += ins.costPerUnit || 0
+    if (ins.perOrder) perOrderCost += insNet(ins)
   })
   // Desconto do cupom: atribui aos itens a que se aplica → receita líquida POR ITEM
   // (assim o desconto se reflete no produto em Finanças/Vendas, não como linha à parte).
@@ -4292,7 +4299,7 @@ function recomputeMolhoCosts(insumoMap) {
       for (const c of recipe.components) {
         const comp = lookup(c.ref)
         if (!comp || comp.costPerUnit == null) { ok = false; break }
-        batchCost += (c.qty || 0) * comp.costPerUnit
+        batchCost += (c.qty || 0) * insNet(comp)   // custo líquido dos ingredientes
       }
       if (!ok) continue
       const cpu = batchCost / recipe.yield
@@ -4366,7 +4373,7 @@ function renderMolhoEditor() {
     recipe.components.forEach(c => {
       const ci = byRef[c.ref]
       if (ci && ci.costPerUnit != null) {
-        const lineCost = (c.qty || 0) * ci.costPerUnit
+        const lineCost = (c.qty || 0) * insNet(ci)
         batchTotal += lineCost
         breakdownLines.push(`${ci.name}: R$ ${lineCost.toFixed(4)}`)
       }
@@ -4379,7 +4386,7 @@ function renderMolhoEditor() {
     const compRows = recipe.components.map((c, idx) => {
       const ci = byRef[c.ref]
       const compName = ci ? ci.name : c.ref
-      const lineCost = ci && ci.costPerUnit != null ? (c.qty || 0) * ci.costPerUnit : null
+      const lineCost = ci && ci.costPerUnit != null ? (c.qty || 0) * insNet(ci) : null
       return `<tr>
         <td>${compName}</td>
         <td>
@@ -4638,7 +4645,7 @@ function renderInsTable() {
   const body  = document.getElementById('insTableBody')
   if (!items.length) {
     const msg = mergeInsumos().length ? 'Nenhum insumo neste filtro.' : 'Nenhum insumo cadastrado.'
-    body.innerHTML = `<tr><td colspan="7" style="color:#555;padding:24px;text-align:center">${msg}</td></tr>`
+    body.innerHTML = `<tr><td colspan="9" style="color:#555;padding:24px;text-align:center">${msg}</td></tr>`
     return
   }
   body.innerHTML = items.map(it => {
@@ -4673,12 +4680,26 @@ function renderInsTable() {
           <span style="color:#888;font-size:11px">×</span>
         </td>`
       : `<td style="text-align:center;color:#444">—</td>`
+    // Merma % (mesma regra do rendimento: g/ml, não molho) + custo líquido calculado
+    const mermaEditable = rendEditable
+    const mermaVal = (it.merma != null && it.merma !== '') ? it.merma : 0
+    const mermaCell = mermaEditable
+      ? `<td style="text-align:center;white-space:nowrap">
+          <input class="art-inp ins-merma" data-id="${it.id}" type="number" min="0" max="95" step="1" value="${mermaVal}" style="width:56px;text-align:center" title="Desperdício %. 0 = sem merma. Ex.: cenoura ~12%.">
+          <span style="color:#888;font-size:11px">%</span>
+        </td>`
+      : `<td style="text-align:center;color:#444">—</td>`
+    const mPct = insMerma(it)
+    const netBulk = (it.bulkCost != null && it.bulkCost !== '') ? Number(it.bulkCost) / (1 - mPct / 100) : null
+    const netCell = `<td style="text-align:right;white-space:nowrap">${netBulk != null ? `<span style="color:${mPct > 0 ? '#F0C060' : '#999'};font-weight:${mPct > 0 ? '700' : '400'}">${netBulk.toFixed(2)}</span><span style="color:#888;font-size:11px"> /${bulkU}</span>` : '<span style="color:#444">—</span>'}</td>`
     return `<tr class="${activeClass}" data-id="${it.id}">
       <td style="min-width:200px"><input class="art-inp ins-inp" data-field="name" data-id="${it.id}" value="${(it.name||'').replace(/"/g,'&quot;')}">${orderBadge}</td>
       <td><select class="art-inp ins-inp" data-field="type" data-id="${it.id}">${typeOpts}</select></td>
       <td><select class="art-inp ins-inp" data-field="unit" data-id="${it.id}">${unitOpts}</select></td>
       ${costCell}
       ${rendCell}
+      ${mermaCell}
+      ${netCell}
       <td style="text-align:center">
         <button class="art-status-toggle ${toggleClass}" onclick="toggleInsumoActive('${safeId}')">${toggleLabel}</button>
       </td>
@@ -4711,6 +4732,15 @@ function renderInsTable() {
       const cur = insumosBuffer[id] || { ...(insumosSnapshot[id] || {}) }
       const r   = parseFloat(e.target.value)
       insumosBuffer[id] = { ...cur, rendimento: (!isNaN(r) && r > 0) ? r : 1 }
+    })
+  })
+  body.querySelectorAll('.ins-merma').forEach(el => {
+    el.addEventListener('change', e => {
+      const id  = e.target.dataset.id
+      const cur = insumosBuffer[id] || { ...(insumosSnapshot[id] || {}) }
+      let m = parseFloat(e.target.value); if (isNaN(m) || m < 0) m = 0; if (m > 95) m = 95
+      insumosBuffer[id] = { ...cur, merma: m }
+      renderInsTable()   // recalcula o custo líquido na hora
     })
   })
 }
@@ -5356,8 +5386,7 @@ async function deleteFicha() {
 function fichaCostOf(lines) {
   return (lines || []).reduce((sum, l) => {
     const ins = insumoById(l.insumoId)
-    const cpu = ins && ins.costPerUnit != null ? ins.costPerUnit : 0
-    return sum + cpu * ((l.qty || 0) / insRend(ins))
+    return sum + insNet(ins) * ((l.qty || 0) / insRend(ins))   // custo líquido (merma)
   }, 0)
 }
 
@@ -5373,17 +5402,17 @@ function renderFichaLines() {
     const name = ins ? ins.name : '⚠ insumo removido'
     const type = ins ? (INS_TYPE_LABELS[ins.type] || ins.type) : '—'
     const unit = ins ? ins.unit : ''
-    const cpu  = ins && ins.costPerUnit != null ? ins.costPerUnit : 0
     const rend = insRend(ins)
-    const lineCost = cpu * ((l.qty || 0) / rend)
+    const lineCost = insNet(ins) * ((l.qty || 0) / rend)   // custo líquido (merma aplicada)
     total += lineCost
     const rendTag = rend !== 1 ? `<span style="color:#7DB3FF;font-size:10px" title="Fator de cocção ${rend}× — custo sobre o peso cru (${((l.qty||0)/rend).toFixed(0)} ${unit} cru)"> ÷${rend}</span>` : ''
+    const mermaTag = insMerma(ins) ? `<span style="color:#F0A860;font-size:10px" title="Merma ${insMerma(ins)}% — custo líquido já aplicado"> +merma ${insMerma(ins)}%</span>` : ''
     return `<tr>
       <td style="min-width:180px">${name}</td>
       <td>${type}</td>
       <td style="text-align:right">
         <input class="art-inp" type="number" min="0" step="1" value="${l.qty}" style="width:90px;text-align:right"
-               onchange="updateFichaQty(${idx}, this.value)"> ${unit}${rendTag}
+               onchange="updateFichaQty(${idx}, this.value)"> ${unit}${rendTag}${mermaTag}
       </td>
       <td style="text-align:right;color:#aaa;white-space:nowrap">${fmtBRL(lineCost)}</td>
       <td><button class="art-btn art-btn-danger" style="padding:5px 10px;font-size:12px" onclick="removeFichaLine(${idx})">✕</button></td>
