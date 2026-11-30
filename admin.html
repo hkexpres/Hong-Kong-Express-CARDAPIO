@@ -5349,6 +5349,7 @@ function hideFichaSuggest() {
 
 function renderFichaInsSelect() {
   const sel = document.getElementById('fichaInsSelect')
+  if (!sel) return
   let html = '', lastType = null
   fichaInsumos.filter(i => !i.perOrder).forEach(i => {
     if (i.type !== lastType) {
@@ -5593,18 +5594,20 @@ async function saveFicha() {
 
 async function initFichas() {
   const host = document.getElementById('fichaList')
+  const ed = document.getElementById('fichaEditorCard')
+  const tab = document.getElementById('tab-fichas')
+  // Resgata o editor (pode estar dentro de uma linha aberta) ANTES de limpar a lista,
+  // senão o innerHTML abaixo o destrói e os selects internos ficam null.
+  if (ed && tab && ed.parentElement !== tab) { ed.style.display = 'none'; tab.appendChild(ed) }
   if (host) host.innerHTML = '<div style="color:#555;padding:16px;text-align:center">Carregando…</div>'
   try {
     await loadFichasData()
-    renderFichaInsSelect()
     fichaCurrentId = null
-    const ed = document.getElementById('fichaEditorCard')
-    const tab = document.getElementById('tab-fichas')
-    if (ed && tab) { ed.style.display = 'none'; tab.appendChild(ed) }
+    renderFichaInsSelect()
     renderFichaMissingBanner()
     const search = document.getElementById('fichaListSearch'); if (search) search.value = ''
     renderFichaList()
-    document.getElementById('fichaInsSelect').onchange = updateFichaUnitHint
+    const insSel = document.getElementById('fichaInsSelect'); if (insSel) insSel.onchange = updateFichaUnitHint
   } catch (e) {
     console.error('Fichas load error:', e)
     if (host) host.innerHTML = `<div style="color:#F44336;padding:16px">Erro: ${e.message}</div>`
