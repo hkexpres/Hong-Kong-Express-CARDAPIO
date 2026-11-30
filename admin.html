@@ -5993,7 +5993,7 @@ async function loadConsumos() {
             sku: insumoId, name: ins.name, type: ins.type,
             unit: ins.unit, costPerUnit: ins.costPerUnit || 0, qty: 0
           }
-          agg[insumoId].qty += qty / insRend(ins)   // consumo em cru (para compra)
+          agg[insumoId].qty += qty / insRend(ins) / (1 - insMerma(ins) / 100)   // cru + merma (quanto comprar)
         })
       })
     })
