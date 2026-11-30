@@ -803,7 +803,8 @@ input[type="number"]{-moz-appearance:textfield}
     <!-- DESTAQUES DO TRIMESTRE -->
     <div class="chart-card" style="margin-top:16px">
       <div class="chart-card-header">
-        <div class="chart-card-title">🏆 Destaques do Trimestre <span id="trimLabel" style="color:var(--gray);font-weight:400;font-size:12px"></span></div>
+        <div class="chart-card-title">🏆 Destaques do Trimestre</div>
+        <select id="trimQuarter" style="background:#1a1a1a;border:1px solid #444;border-radius:8px;color:#fff;padding:5px 10px;font-size:12px;outline:none;cursor:pointer"></select>
       </div>
       <div id="trimDestaques" style="margin-top:6px"></div>
     </div>
@@ -1755,18 +1756,31 @@ function calcGroups(orders) {
 
 // Destaques do trimestre: 2 melhores semanas + melhor mês (faturamento), com
 // pedidos, pratos (à la carte + combos) e produtos. Trimestre = calendário atual.
-function renderTrimestre(orders) {
+function renderTrimestre(orders, qKey) {
   const host = document.getElementById('trimDestaques')
-  const lbl  = document.getElementById('trimLabel')
+  const sel  = document.getElementById('trimQuarter')
   if (!host) return
   const MES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
   const now = new Date()
-  const qIdx = Math.floor(now.getMonth() / 3)                 // 0..3
-  const qStart = new Date(now.getFullYear(), qIdx * 3, 1)
-  if (lbl) lbl.textContent = `· T${qIdx + 1} ${now.getFullYear()} (${MES[qIdx*3]}–${MES[qIdx*3+2]})`
+  const curKey = `${now.getFullYear()}-${Math.floor(now.getMonth() / 3)}`
+  if (!qKey) qKey = curKey
 
-  const qOrders = (orders || []).filter(o => o.createdAt && o.createdAt.toDate() >= qStart)
-  if (!qOrders.length) { host.innerHTML = '<div style="color:var(--gray2);font-size:13px;padding:14px 0">Sem vendas neste trimestre ainda.</div>'; return }
+  // Seletor de trimestre: os presentes nos dados (12m) + o atual, mais recente primeiro
+  if (sel) {
+    const set = new Set([curKey])
+    ;(orders || []).forEach(o => { if (o.createdAt) { const d = o.createdAt.toDate(); set.add(`${d.getFullYear()}-${Math.floor(d.getMonth() / 3)}`) } })
+    const keys = [...set].sort().reverse()
+    sel.innerHTML = keys.map(k => { const [y, i] = k.split('-'); return `<option value="${k}">T${+i + 1} ${y}${k === curKey ? ' (atual)' : ''}</option>` }).join('')
+    if (!keys.includes(qKey)) qKey = curKey
+    sel.value = qKey
+    sel.onchange = e => renderTrimestre(allDashboardOrders, e.target.value)
+  }
+
+  const [qy, qi] = qKey.split('-').map(Number)
+  const qStart = new Date(qy, qi * 3, 1)
+  const qEnd   = new Date(qy, qi * 3 + 3, 1)
+  const qOrders = (orders || []).filter(o => { if (!o.createdAt) return false; const d = o.createdAt.toDate(); return d >= qStart && d < qEnd })
+  if (!qOrders.length) { host.innerHTML = '<div style="color:var(--gray2);font-size:13px;padding:14px 0">Sem vendas neste trimestre.</div>'; return }
 
   const monday = d => { const x = new Date(d); const dow = x.getDay() === 0 ? 6 : x.getDay() - 1; x.setDate(x.getDate() - dow); x.setHours(0,0,0,0); return x }
   const weeks = {}, months = {}
