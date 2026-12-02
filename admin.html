@@ -6657,7 +6657,10 @@ function renderConsumoTable(el, agg) {
 
   items.sort((a, b) => {
     const ti = INS_TYPE_ORDER.indexOf(a.type) - INS_TYPE_ORDER.indexOf(b.type)
-    return ti !== 0 ? ti : (a.name || '').localeCompare(b.name || '')
+    if (ti !== 0) return ti
+    // Dentro de cada grupo: ranking por maior custo total no período (desc)
+    const cb = b.qty * (b.costPerUnit || 0), ca = a.qty * (a.costPerUnit || 0)
+    return cb - ca
   })
 
   let html = `<table style="width:100%;border-collapse:collapse;font-size:13px">
