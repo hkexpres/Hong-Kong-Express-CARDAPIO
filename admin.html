@@ -2352,6 +2352,7 @@ async function loadDetalhe() {
   const from = document.getElementById('filterFrom').value
   const to   = document.getElementById('filterTo').value
   const el   = document.getElementById('detalheContent')
+  const _hint = document.getElementById('vendasDirtyHint'); if (_hint) _hint.remove()
   if (!from || !to) { el.innerHTML = '<div class="empty-state">Selecione o período.</div>'; return }
 
   el.innerHTML = '<div class="spinner">Carregando…</div>'
@@ -2455,12 +2456,35 @@ async function vendaStatusUpdate(id, newStatus) {
   if (row) row.style.opacity = '0.4'
   try {
     await db.collection('orders').doc(id).update({ status: newStatus })
-    // reload vendas to reflect change
-    loadDetalhe()
+    // Atualiza só a linha, SEM recarregar a tela → mantém scroll e a lista aberta,
+    // para confirmar/cancelar vários pendentes seguidos. Os totais recalculam ao clicar "Atualizar totais".
+    if (row) {
+      const td = row.querySelector('td:last-child')
+      if (td) td.innerHTML = newStatus === 'confirmed'
+        ? '<span style="color:var(--confirmed)">● CONFIRMADO</span>'
+        : '<span style="color:#F44336">● CANCELADO</span>'
+      row.style.opacity = '1'
+      row.style.transition = 'background .3s'
+      row.style.background = newStatus === 'confirmed' ? 'rgba(76,175,80,.12)' : 'rgba(244,67,54,.10)'
+    }
+    showVendasDirtyHint()
   } catch(e) {
     if (row) row.style.opacity = '1'
     alert('Erro ao atualizar status: ' + e.message)
   }
+}
+
+// Aviso flutuante: há mudanças de status aplicadas; recalcular os totais quando quiser.
+function showVendasDirtyHint() {
+  let h = document.getElementById('vendasDirtyHint')
+  if (!h) {
+    h = document.createElement('div')
+    h.id = 'vendasDirtyHint'
+    h.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:800;background:#1e1e1e;border:1px solid #F0E870;border-radius:10px;padding:10px 14px;box-shadow:0 6px 20px rgba(0,0,0,.5);font-size:13px;color:#eee;display:flex;align-items:center;gap:10px'
+    h.innerHTML = '<span>✔ Pedidos atualizados</span><button onclick="loadDetalhe()" style="background:#F0E870;color:#111;border:none;border-radius:7px;padding:6px 12px;font-weight:700;cursor:pointer">↻ Atualizar totais</button>'
+    document.body.appendChild(h)
+  }
+  h.style.display = 'flex'
 }
 
 const STATUS_LABELS = { confirmed: 'confirmado', cancelled: 'cancelado', pending: 'pendente', all: '' }
