@@ -4041,7 +4041,7 @@ function renderArtTable() {
         ? `<span title="Custo calculado da soma dos componentes (bloqueado)" style="color:#9ecbff;font-weight:600">🔒 ${comboCatalogCost(it.components, bySkuCost).toFixed(2)}</span>`
         : `<input class="art-inp art-inp-cost" type="number" min="0" step="0.01" data-field="cost" data-id="${it.id}" value="${it.cost||''}">`}</td>
       <td>${cat === 'combos'
-        ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:300px"><span style="font-size:11px;color:#bbb">${comboCompSummary(it.components)}</span><button class="art-btn" style="padding:3px 9px;font-size:11px" onclick="openComboEditor('edit','${safeId}')">✎ Editar</button></div>`
+        ? `<div style="display:flex;align-items:center;gap:10px;min-width:200px"><span style="font-size:11px;color:#bbb;flex:1;white-space:nowrap">${comboCompSummary(it.components)}</span><button class="art-btn" style="padding:3px 9px;font-size:11px;flex:0 0 auto;white-space:nowrap" onclick="openComboEditor('edit','${safeId}')">✎ Editar</button></div>`
         : '<span style="color:#555">—</span>'}</td>
       <td style="text-align:center">
         <button class="art-status-toggle ${toggleClass}" onclick="toggleArtigoActive('${safeId}')">${toggleLabel}</button>
