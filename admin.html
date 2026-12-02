@@ -931,7 +931,7 @@ input[type="number"]{-moz-appearance:textfield}
 
       <div class="art-toolbar">
         <input type="text" id="artNewName" placeholder="Nome do novo artigo…">
-        <select id="artNewCat" class="art-inp" style="width:140px">
+        <select id="artNewCat" class="art-inp" style="width:140px" onchange="renderNewComboPreview()">
           <option value="pratos">Pratos</option>
           <option value="combos">Combos</option>
           <option value="acomp">Acomp.</option>
@@ -4022,6 +4022,7 @@ function renderArtTable() {
     body.innerHTML = `<tr><td colspan="9" style="color:#555;padding:24px;text-align:center">${msg}</td></tr>`
     return
   }
+  const bySkuCost = {}; all.forEach(p => { if (p.sku) bySkuCost[p.sku] = p })
   body.innerHTML = items.map(it => {
     const cat = it.category || 'pratos'
     const catSel = Object.entries(CAT_LABELS).map(([k,v]) =>
@@ -4036,7 +4037,9 @@ function renderArtTable() {
       <td><select class="art-inp" data-field="category" data-id="${it.id}">${catSel}</select></td>
       <td><input class="art-inp" list="familyOptions" data-field="family" data-id="${it.id}" value="${(it.family||'').replace(/"/g,'&quot;')}" placeholder="(auto)" style="width:120px"></td>
       <td style="text-align:right"><input class="art-inp art-inp-price" type="number" min="0" step="0.01" data-field="price" data-id="${it.id}" value="${it.price||''}"></td>
-      <td style="text-align:right"><input class="art-inp art-inp-cost" type="number" min="0" step="0.01" data-field="cost" data-id="${it.id}" value="${it.cost||''}"></td>
+      <td style="text-align:right">${cat === 'combos'
+        ? `<span title="Custo calculado da soma dos componentes (bloqueado)" style="color:#9ecbff;font-weight:600">🔒 ${comboCatalogCost(it.components, bySkuCost).toFixed(2)}</span>`
+        : `<input class="art-inp art-inp-cost" type="number" min="0" step="0.01" data-field="cost" data-id="${it.id}" value="${it.cost||''}">`}</td>
       <td>${cat === 'combos'
         ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:300px"><span style="font-size:11px;color:#bbb">${comboCompSummary(it.components)}</span><button class="art-btn" style="padding:3px 9px;font-size:11px" onclick="openComboEditor('edit','${safeId}')">✎ Editar</button></div>`
         : '<span style="color:#555">—</span>'}</td>
@@ -4075,6 +4078,10 @@ let comboTarget   = null      // { mode:'new' } | { mode:'edit', id }
 function comboCompToString(arr) {
   return (arr || []).map(c => (c.n > 1 ? `${c.n}x ` : '') + c.sku).join(' + ')
 }
+// Custo do combo = soma do custo de catálogo de cada componente × qtd (bloqueado na UI).
+function comboCatalogCost(components, bySku) {
+  return parseComboComps(components).reduce((s, { sku, n }) => s + ((bySku[sku] && bySku[sku].cost) || 0) * n, 0)
+}
 function comboCompSummary(str) {
   const comps = parseComboComps(str)
   if (!comps.length) return '<em style="color:#777">sem componentes</em>'
@@ -4083,9 +4090,23 @@ function comboCompSummary(str) {
   return `${np} prato${np !== 1 ? 's' : ''}${na ? ` + ${na} adic.` : ''}`
 }
 function renderNewComboPreview() {
-  const el = document.getElementById('artNewCompPreview')
-  if (!el) return
-  el.innerHTML = newComboComps.length ? '🧩 ' + comboCompSummary(comboCompToString(newComboComps)) : '<span style="color:#666">sem componentes</span>'
+  const catEl  = document.getElementById('artNewCat')
+  const costEl = document.getElementById('artNewCost')
+  const el     = document.getElementById('artNewCompPreview')
+  const compBtn = document.getElementById('artNewCompBtn')
+  const isCombo = catEl && catEl.value === 'combos'
+  if (el) el.innerHTML = !isCombo ? '' : (newComboComps.length ? '🧩 ' + comboCompSummary(comboCompToString(newComboComps)) : '<span style="color:#666">sem componentes</span>')
+  if (compBtn) compBtn.style.display = isCombo ? '' : 'none'
+  if (costEl) {
+    if (isCombo) {
+      const bySku = {}; mergeArtigos().forEach(p => { if (p.sku) bySku[p.sku] = p })
+      costEl.value = comboCatalogCost(comboCompToString(newComboComps), bySku).toFixed(2)
+      costEl.disabled = true; costEl.title = 'Custo calculado dos componentes (bloqueado)'
+      costEl.style.opacity = '.6'
+    } else {
+      costEl.disabled = false; costEl.title = ''; costEl.style.opacity = ''
+    }
+  }
 }
 function comboPickerOptionsHtml() {
   const items = mergeArtigos().filter(p => (p.category || '') !== 'combos' && p.sku)
@@ -4245,8 +4266,14 @@ async function saveArtigos() {
   btn.disabled = true; btn.textContent = 'Salvando…'
   try {
     const batch = db.batch()
+    const bySkuCombo = {}; mergeArtigos().forEach(p => { if (p.sku) bySkuCombo[p.sku] = p })
     for (const [id, data] of Object.entries(artigosBuffer)) {
       const { id: _id, ...fields } = data
+      const catf = fields.category || (artigosSnapshot[id] && artigosSnapshot[id].category)
+      if (catf === 'combos') {                   // custo do combo sempre recalculado dos componentes
+        const comps = fields.components != null ? fields.components : (artigosSnapshot[id] && artigosSnapshot[id].components)
+        fields.cost = Math.round(comboCatalogCost(comps || '', bySkuCombo) * 10000) / 10000
+      }
       if (id.startsWith('__new__')) {
         const ref = db.collection('products').doc()
         batch.set(ref, { ...fields, createdAt: firebase.firestore.FieldValue.serverTimestamp() })
@@ -4271,9 +4298,13 @@ async function addArtigoRow() {
   if (!name) { nameEl.focus(); return }
   const cat   = document.getElementById('artNewCat').value
   const price = parseFloat(document.getElementById('artNewPrice').value) || null
-  const cost  = parseFloat(document.getElementById('artNewCost').value)  || null
+  let   cost  = parseFloat(document.getElementById('artNewCost').value)  || null
   const sku   = document.getElementById('artNewSku').value.trim() || null
   const components = (cat === 'combos') ? comboCompToString(newComboComps) : ''
+  if (cat === 'combos') {                        // custo do combo = soma dos componentes (bloqueado)
+    const bySku = {}; mergeArtigos().forEach(p => { if (p.sku) bySku[p.sku] = p })
+    cost = Math.round(comboCatalogCost(components, bySku) * 10000) / 10000
+  }
   const family = deriveFamily(sku, name)
   const fields = { name, category: cat, price, cost, active: true, ...(sku ? { sku } : {}), ...(components ? { components } : {}), ...(family ? { family } : {}) }
   const btn = document.getElementById('artAddBtn')
