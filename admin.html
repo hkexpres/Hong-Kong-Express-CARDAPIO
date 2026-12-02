@@ -941,6 +941,7 @@ input[type="number"]{-moz-appearance:textfield}
         <input type="number" id="artNewPrice" class="art-inp art-inp-price" min="0" step="0.01" placeholder="Preço R$">
         <input type="number" id="artNewCost" class="art-inp art-inp-cost" min="0" step="0.01" placeholder="Custo R$">
         <input type="text" id="artNewSku" class="art-inp" style="flex:0 0 90px;min-width:0;width:90px" placeholder="SKU">
+        <input type="text" id="artNewComponents" class="art-inp" style="flex:1 1 180px;min-width:140px" placeholder="Componentes (só combos): SKU + SKU + 2x B-COCA">
         <button class="art-btn art-btn-primary" id="artAddBtn">+ Criar</button>
       </div>
 
@@ -958,10 +959,11 @@ input[type="number"]{-moz-appearance:textfield}
             <th title="Como o produto se agrupa no Dashboard (donut/ranking). Deixe igual entre variantes p/ juntá-las. Vazio = agrupa pelo nome.">Família ⓘ</th>
             <th style="text-align:right">Preço R$</th>
             <th style="text-align:right">Custo R$</th>
+            <th title="Só para combos: SKUs dos componentes separados por +. Ex.: KP-FRG + TRY-CRN + CF-PRC + 2x B-COCA. Os SKUs devem existir no catálogo.">Componentes ⓘ</th>
             <th style="text-align:center">Status</th>
             <th></th>
           </tr></thead>
-          <tbody id="artTableBody"><tr><td colspan="8" style="color:#555;padding:20px;text-align:center">Carregando…</td></tr></tbody>
+          <tbody id="artTableBody"><tr><td colspan="9" style="color:#555;padding:20px;text-align:center">Carregando…</td></tr></tbody>
         </table>
         <datalist id="familyOptions"></datalist>
       </div>
@@ -3995,7 +3997,7 @@ function renderArtTable() {
   const body = document.getElementById('artTableBody')
   if (!items.length) {
     const msg = all.length ? 'Nenhum artigo neste filtro.' : 'Nenhum artigo cadastrado. Importe do histórico ou crie um novo.'
-    body.innerHTML = `<tr><td colspan="8" style="color:#555;padding:24px;text-align:center">${msg}</td></tr>`
+    body.innerHTML = `<tr><td colspan="9" style="color:#555;padding:24px;text-align:center">${msg}</td></tr>`
     return
   }
   body.innerHTML = items.map(it => {
@@ -4013,6 +4015,9 @@ function renderArtTable() {
       <td><input class="art-inp" list="familyOptions" data-field="family" data-id="${it.id}" value="${(it.family||'').replace(/"/g,'&quot;')}" placeholder="(auto)" style="width:120px"></td>
       <td style="text-align:right"><input class="art-inp art-inp-price" type="number" min="0" step="0.01" data-field="price" data-id="${it.id}" value="${it.price||''}"></td>
       <td style="text-align:right"><input class="art-inp art-inp-cost" type="number" min="0" step="0.01" data-field="cost" data-id="${it.id}" value="${it.cost||''}"></td>
+      <td>${cat === 'combos'
+        ? `<input class="art-inp" data-field="components" data-id="${it.id}" value="${(it.components||'').replace(/"/g,'&quot;')}" placeholder="SKU + SKU + 2x B-COCA" style="min-width:230px;font-size:12px">`
+        : '<span style="color:#555">—</span>'}</td>
       <td style="text-align:center">
         <button class="art-status-toggle ${toggleClass}" onclick="toggleArtigoActive('${safeId}')">${toggleLabel}</button>
       </td>
@@ -4158,8 +4163,10 @@ async function addArtigoRow() {
   const price = parseFloat(document.getElementById('artNewPrice').value) || null
   const cost  = parseFloat(document.getElementById('artNewCost').value)  || null
   const sku   = document.getElementById('artNewSku').value.trim() || null
+  const compsEl = document.getElementById('artNewComponents')
+  const components = (compsEl && compsEl.value || '').trim()
   const family = deriveFamily(sku, name)
-  const fields = { name, category: cat, price, cost, active: true, ...(sku ? { sku } : {}), ...(family ? { family } : {}) }
+  const fields = { name, category: cat, price, cost, active: true, ...(sku ? { sku } : {}), ...(components ? { components } : {}), ...(family ? { family } : {}) }
   const btn = document.getElementById('artAddBtn')
   if (btn) { btn.disabled = true; btn.textContent = 'Criando…' }
   try {
@@ -4171,6 +4178,7 @@ async function addArtigoRow() {
     document.getElementById('artNewPrice').value = ''
     document.getElementById('artNewCost').value  = ''
     document.getElementById('artNewSku').value   = ''
+    if (compsEl) compsEl.value = ''
     renderArtTable()
     const msg = document.getElementById('artSavedMsg')
     if (msg) { msg.style.opacity = '1'; setTimeout(() => { msg.style.opacity = '0' }, 2000) }
