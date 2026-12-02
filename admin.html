@@ -1699,13 +1699,36 @@ function countPorcoes(items) {
   }, 0)
 }
 
+// Parse do campo `components` de um combo → [{sku, n}].
+// Entende multiplicador "Nx SKU" / "N× SKU" (ex.: "2x B-COCA", "4x GYZ-1"); sem prefixo n=1.
+function parseComboComps(str) {
+  return String(str || '').split('+').map(s => s.trim()).filter(Boolean).map(tok => {
+    const m = tok.match(/^(\d+)\s*[x×]\s*(.+)$/i)
+    return m ? { sku: m[2].trim(), n: parseInt(m[1], 10) || 1 } : { sku: tok, n: 1 }
+  })
+}
+
+// Custo (por unidade de combo) dos componentes SEM ficha técnica (bebidas, etc.):
+// usa o custo do catálogo. Os componentes COM ficha já entram pelo desglose de fichas.
+function comboNoFichaCost(prod, prodBySku, fichaByProdId) {
+  if (!prod || prod.category !== 'combos' || !prod.components) return 0
+  return parseComboComps(prod.components).reduce((s, { sku, n }) => {
+    const comp = prodBySku[sku]
+    if (!comp) return s
+    const ficha = fichaByProdId[comp.id]
+    if (ficha && ficha.lines && ficha.lines.length) return s   // já contado via ficha
+    return s + (comp.cost || 0) * n
+  }, 0)
+}
+
 // Nº de componentes-prato (categoria 'pratos') dentro de um combo, pelo catálogo vivo.
 // Mesmo critério do Finanças (comboPratosDoItem): gyozas/bebidas não contam.
 function comboPlateCount(sku) {
   const p = sku ? prodCatalogBySku[String(sku).toUpperCase()] : null
   if (!p || !p.components) return 0
-  return String(p.components).split('+').map(s => s.trim())
-    .filter(cs => categoryFromSku(cs) === 'pratos').length
+  return parseComboComps(p.components)
+    .filter(c => categoryFromSku(c.sku) === 'pratos')
+    .reduce((s, c) => s + c.n, 0)
 }
 
 // Nome canônico de prato por SKU → ranking consistente (mesma grafia venha de onde vier:
@@ -2713,10 +2736,10 @@ function pratosComCombos() {
   ;(detalheProdData || []).filter(d => d.group === 'combos' && d.sku).forEach(d => {
     const combo = prodCatalogBySku[String(d.sku).toUpperCase()]
     if (!combo || !combo.components) return
-    String(combo.components).split('+').map(s => s.trim()).forEach(cs => {
-      if (categoryFromSku(cs) !== 'pratos') return
-      const comp = prodCatalogBySku[cs.toUpperCase()]
-      add(cs, (comp && comp.name) ? comp.name : cs, d.qty, 0, 0)   // só soma unidades, não fatura
+    parseComboComps(combo.components).forEach(c => {
+      if (categoryFromSku(c.sku) !== 'pratos') return
+      const comp = prodCatalogBySku[c.sku.toUpperCase()]
+      add(c.sku, (comp && comp.name) ? comp.name : c.sku, d.qty * c.n, 0, 0)   // só soma unidades, não fatura
     })
   })
   return Object.values(map)
@@ -3298,8 +3321,9 @@ function comboPratosDoItem(it, prodBySku) {
   if (!it || it.cat !== 'combos' || !it.sku) return 0
   const combo = prodBySku[it.sku]
   if (!combo || !combo.components) return 0
-  const n = String(combo.components).split('+').map(s => s.trim())
-    .filter(cs => categoryFromSku(cs) === 'pratos').length
+  const n = parseComboComps(combo.components)
+    .filter(c => categoryFromSku(c.sku) === 'pratos')
+    .reduce((s, c) => s + c.n, 0)
   return n * (it.qty || 0)
 }
 
@@ -3424,6 +3448,9 @@ function calcOrderFinance(order, prodBySku, prodByName, fichaByProdId, insumoMap
         const ins = insumoMap[insumoId]
         if (ins) c += (qty / insRend(ins)) * insNet(ins)   // custo líquido (merma aplicada)
       })
+      // Combo: soma também componentes sem ficha (bebidas) pelo custo de catálogo
+      if (prod && prod.category === 'combos')
+        c += comboNoFichaCost(prod, prodBySku, fichaByProdId) * it.qty
     } else if (prod && prod.cost) {
       // Fallback: product.cost from catalog (bebidas, molhos, items without ficha)
       c = it.qty * prod.cost
@@ -4970,11 +4997,11 @@ function buildErpSheets(products, insumos, fichas) {
   const COMBOS = [['COMBOS — custo enlazado aos pratos componentes', '', '', '', '', '', '', '', '', ''],
     ['SKU', 'DESCRIÇÃO', 'COMPONENTES', 'PREÇO_LISTA', 'DESCONTO', 'PREÇO_VENDA', 'CUSTO_RS', 'MK', 'MARGEM_%', 'PREÇO_IFOOD']]
   products.filter(p => p.category === 'combos').forEach(p => {
-    const comps = String(p.components || '').split('+').map(s => s.trim()).filter(Boolean)
-    const lista = comps.reduce((a, sku) => a + ((prodBySku[sku] && prodBySku[sku].price) || 0), 0)
-    const custo = comps.reduce((a, sku) => {
+    const comps = parseComboComps(p.components)
+    const lista = comps.reduce((a, { sku, n }) => a + ((prodBySku[sku] && prodBySku[sku].price) || 0) * n, 0)
+    const custo = comps.reduce((a, { sku, n }) => {
       const cp = prodBySku[sku]; if (!cp) return a
-      return a + (fichas[sku] ? fichaCost(sku) : cp.cost || 0)
+      return a + (fichas[sku] ? fichaCost(sku) : cp.cost || 0) * n
     }, 0)
     COMBOS.push([p.sku, p.name, p.components || '', round(lista, 2), round(lista > 0 ? p.price / lista : 0, 4),
       p.price, round(custo), round(custo > 0 ? p.price / custo : 0, 9),
@@ -6188,12 +6215,12 @@ function consResolveLines(item, prodBySku, prodByName, fichaByProdId) {
   if (!prod) return []
 
   if (prod.category === 'combos' && prod.components) {
-    return String(prod.components).split(' + ').flatMap(sku => {
-      const comp = prodBySku[sku.trim()]
+    return parseComboComps(prod.components).flatMap(({ sku, n }) => {
+      const comp = prodBySku[sku]
       if (!comp) return []
       const ficha = fichaByProdId[comp.id]
       if (!ficha || !ficha.lines) return []
-      return ficha.lines.map(l => ({ insumoId: l.insumoId, qty: l.qty * item.qty }))
+      return ficha.lines.map(l => ({ insumoId: l.insumoId, qty: l.qty * n * item.qty }))
     })
   }
 
