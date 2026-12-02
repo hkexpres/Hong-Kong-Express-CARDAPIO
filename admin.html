@@ -1721,6 +1721,41 @@ function comboNoFichaCost(prod, prodBySku, fichaByProdId) {
   }, 0)
 }
 
+// Custo vivo de 1 unidade de um produto pela sua ficha (merma aplicada); fallback ao custo de catálogo.
+function prodFichaCost(prod, fichaByProdId, insumoMap) {
+  if (!prod) return 0
+  const ficha = fichaByProdId[prod.id]
+  if (!ficha || !ficha.lines) return prod.cost || 0
+  let c = 0
+  ficha.lines.forEach(({ insumoId, qty }) => {
+    const ins = insumoMap[insumoId]
+    if (ins) c += (qty / insRend(ins)) * insNet(ins)
+  })
+  return c
+}
+
+// Rateio de um item de combo entre seus PRATOS (regra do negócio):
+// preço de venda do combo − adicionais (a preço de catálogo) = pool dos pratos, dividido igualmente.
+// Os adicionais (bebidas/gyozas/molhos) ficam FORA do preço/lucro médio por prato.
+// → { qty: nº de pratos, receita: pool rateado, custo: custo real das fichas dos pratos } × qtd do item.
+function comboPlateAlloc(it, prodBySku, fichaByProdId, insumoMap) {
+  const zero = { qty: 0, receita: 0, custo: 0 }
+  const combo = it && it.sku ? prodBySku[it.sku] : null
+  if (!combo || combo.category !== 'combos' || !combo.components) return zero
+  const comps  = parseComboComps(combo.components)
+  const plates = comps.filter(c => categoryFromSku(c.sku) === 'pratos')
+  const nPlates = plates.reduce((s, c) => s + c.n, 0)
+  if (nPlates === 0) return zero
+  const addons = comps.filter(c => categoryFromSku(c.sku) !== 'pratos')
+    .reduce((s, c) => { const p = prodBySku[c.sku]; return s + ((p && p.price) || 0) * c.n }, 0)
+  const pool  = Math.max((it.price || 0) - addons, 0)          // plata dos pratos, por combo
+  const custo = plates.reduce((s, c) => {
+    const p = prodBySku[c.sku]; return s + prodFichaCost(p, fichaByProdId, insumoMap) * c.n
+  }, 0)
+  const q = it.qty || 0
+  return { qty: nPlates * q, receita: pool * q, custo: custo * q }
+}
+
 // Nº de componentes-prato (categoria 'pratos') dentro de um combo, pelo catálogo vivo.
 // Mesmo critério do Finanças (comboPratosDoItem): gyozas/bebidas não contam.
 function comboPlateCount(sku) {
@@ -3329,22 +3364,26 @@ function comboPratosDoItem(it, prodBySku) {
 
 // Resumo financeiro de um conjunto de pedidos (para o período anterior / comparação)
 function _finSummary(orders, prodBySku, prodByName, fichaByProdId, insumoMap, custosFixos) {
-  let receita = 0, custo = 0, prR = 0, prC = 0, qtyPratos = 0, qtyPratosCombo = 0
+  let receita = 0, custo = 0, prR = 0, prC = 0, qtyPratos = 0, qtyPratosCombo = 0, cpRev = 0, cpCost = 0
   ;(orders || []).forEach(o => {
     const fin = calcOrderFinance(o, prodBySku, prodByName, fichaByProdId, insumoMap)
     receita += fin.receita; custo += fin.custo
     fin.items.forEach(it => {
       if (it.cat === 'pratos') { prR += it.receita; prC += it.custo; qtyPratos += it.qty }
       qtyPratosCombo += comboPratosDoItem(it, prodBySku)
+      const a = comboPlateAlloc(it, prodBySku, fichaByProdId, insumoMap)   // pratos dentro de combos (rateio)
+      cpRev += a.receita; cpCost += a.custo
     })
   })
   const lucro = receita - custo, n = (orders || []).length
+  const qtyPratosTotal = qtyPratos + qtyPratosCombo
+  const pRev = prR + cpRev, pLuc = (prR - prC) + (cpRev - cpCost)   // pratos à la carte + combos rateados
   return {
-    receita, custo, lucro, nPedidos: n, qtyPratos, qtyPratosCombo, qtyPratosTotal: qtyPratos + qtyPratosCombo, custosFixos,
+    receita, custo, lucro, nPedidos: n, qtyPratos, qtyPratosCombo, qtyPratosTotal, custosFixos,
     lucroLiquido: lucro - custosFixos,
     ticket: n ? receita / n : 0,
-    lucroPorPrato: qtyPratos ? (prR - prC) / qtyPratos : 0,
-    precoMedioPrato: qtyPratos ? prR / qtyPratos : 0,
+    lucroPorPrato: qtyPratosTotal ? pLuc / qtyPratosTotal : 0,
+    precoMedioPrato: qtyPratosTotal ? pRev / qtyPratosTotal : 0,
     margem: receita ? lucro / receita * 100 : 0
   }
 }
@@ -3554,11 +3593,18 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
   const lucroPratos = pr.receita - pr.custo
   const qtyPratos   = pr.qty                                   // pratos à la carte (preço/lucro limpos)
   // Pratos vindos de combos (só os componentes que são pratos) → volume real produzido
-  let qtyPratosCombo = 0
-  rows.forEach(r => r.fin.items.forEach(it => { qtyPratosCombo += comboPratosDoItem(it, prodBySku) }))
+  let qtyPratosCombo = 0, comboPlateRev = 0, comboPlateCost = 0
+  rows.forEach(r => r.fin.items.forEach(it => {
+    qtyPratosCombo += comboPratosDoItem(it, prodBySku)
+    const a = comboPlateAlloc(it, prodBySku, fichaByProdId, insumoMap)   // rateio: preço combo − adicionais ÷ nº pratos
+    comboPlateRev += a.receita; comboPlateCost += a.custo
+  }))
   const qtyPratosTotal = qtyPratos + qtyPratosCombo
-  const lucroPorPrato  = qtyPratos  > 0 ? lucroPratos / qtyPratos      : 0   // R$ médio que cada prato deixa
-  const margemPrato    = pr.receita > 0 ? lucroPratos / pr.receita * 100 : 0  // ponderada (não média simples)
+  // Preço/lucro médio por prato: inclui os pratos vindos de combos (preço rateado pela regra do negócio)
+  const pratoRevTotal   = pr.receita + comboPlateRev
+  const pratoLucroTotal = lucroPratos + (comboPlateRev - comboPlateCost)
+  const lucroPorPrato  = qtyPratosTotal > 0 ? pratoLucroTotal / qtyPratosTotal : 0   // R$ médio que cada prato deixa
+  const margemPrato    = pratoRevTotal  > 0 ? pratoLucroTotal / pratoRevTotal * 100 : 0  // ponderada
   const ticketMedio    = nPedidos   > 0 ? totReceita / nPedidos        : 0
   const lucroPorPedido = nPedidos   > 0 ? totLucro   / nPedidos        : 0
   const pratosPorPedido= nPedidos   > 0 ? qtyPratosTotal / nPedidos    : 0
@@ -3575,7 +3621,7 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
   const pctFixos      = totReceita > 0 ? custosFixosPeriodo / totReceita * 100 : 0
   const pctCustoTotal = totReceita > 0 ? custoTotalPeriodo / totReceita * 100 : 0
   // Meta única em faturamento: custos fixos do período ÷ margem de contribución (lucro bruto / receita).
-  const precoMedioPrato = qtyPratos > 0 ? pr.receita / qtyPratos : 0
+  const precoMedioPrato = qtyPratosTotal > 0 ? pratoRevTotal / qtyPratosTotal : 0
   const lucroLiquido    = totLucro - custosFixosPeriodo
   const margemContrib   = totReceita > 0 ? totLucro / totReceita : 0
   const breakEvenFat    = (custosFixosPeriodo > 0 && margemContrib > 0)
@@ -3735,12 +3781,12 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
         <div class="fin-kpi-val yellow">${qtyPratosTotal}${finDelta(qtyPratosTotal, prev && prev.qtyPratosTotal)}</div>
         <div class="fin-kpi-sub">${qtyPratos} à la carte${qtyPratosCombo > 0 ? ` + ${qtyPratosCombo} em combos` : ''} · ${pratosPorPedido.toFixed(2)}/pedido</div>
       </div>
-      <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Receita de pratos à la carte ÷ nº de pratos. Combos ficam fora (preço bundled distorce). É o preço base para projeções.">
+      <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Receita de pratos ÷ nº de pratos. Inclui os pratos de combos: preço do combo − adicionais (bebidas/gyozas), dividido igualmente entre os pratos.">
         <div class="fin-kpi-label">Preço médio por prato</div>
         <div class="fin-kpi-val" style="color:var(--white)">${fmtBRL(precoMedioPrato)}${finDelta(precoMedioPrato, prev && prev.precoMedioPrato)}</div>
-        <div class="fin-kpi-sub">à la carte · combos à parte</div>
+        <div class="fin-kpi-sub">à la carte + combos (rateado)</div>
       </div>
-      <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Lucro só de pratos ÷ nº de pratos vendidos. Margem do prato ponderada sobre a receita de pratos.">
+      <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Lucro de pratos ÷ nº de pratos vendidos. Inclui pratos de combos (preço rateado − custo real da ficha). Margem ponderada sobre a receita de pratos.">
         <div class="fin-kpi-label">Lucro médio por prato</div>
         <div class="fin-kpi-val ${lucroPorPrato>=0?'green':'red'}">${fmtBRL(lucroPorPrato)}${finDelta(lucroPorPrato, prev && prev.lucroPorPrato)}</div>
         <div class="fin-kpi-sub">margem do prato ${margemPrato.toFixed(1)}%</div>
