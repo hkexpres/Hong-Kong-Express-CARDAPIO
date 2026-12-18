@@ -3430,6 +3430,7 @@ function _finSummary(orders, prodBySku, prodByName, fichaByProdId, insumoMap, cu
     receita, custo, lucro, nPedidos: n, qtyPratos, qtyPratosCombo, qtyPratosTotal, custosFixos,
     lucroLiquido: lucro - custosFixos,
     ticket: n ? receita / n : 0,
+    lucroPorPedido: n ? lucro / n : 0,
     lucroPorPrato: qtyPratosTotal ? pLuc / qtyPratosTotal : 0,
     precoMedioPrato: qtyPratosTotal ? pRev / qtyPratosTotal : 0,
     margem: receita ? lucro / receita * 100 : 0
@@ -3842,7 +3843,12 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
       <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)">
         <div class="fin-kpi-label">Ticket médio</div>
         <div class="fin-kpi-val" style="color:var(--white)">${fmtBRL(ticketMedio)}${finDelta(ticketMedio, prev && prev.ticket)}</div>
-        <div class="fin-kpi-sub">${fmtBRL(lucroPorPedido)} de lucro/pedido</div>
+        <div class="fin-kpi-sub">receita ÷ ${nPedidos} pedido${nPedidos !== 1 ? 's' : ''}</div>
+      </div>
+      <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Lucro BRUTO por pedido = (receita − custo de produção) ÷ nº de pedidos. Antes dos custos fixos.">
+        <div class="fin-kpi-label">Lucro por pedido <span style="color:var(--gray2);font-weight:400;text-transform:none;letter-spacing:0">· bruto</span></div>
+        <div class="fin-kpi-val ${lucroPorPedido>=0?'green':'red'}">${fmtBRL(lucroPorPedido)}${finDelta(lucroPorPedido, prev && prev.lucroPorPedido)}</div>
+        <div class="fin-kpi-sub">receita − custo de produção</div>
       </div>
       <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Receita ÷ dias com venda no período (delivery pode não abrir todo dia).">
         <div class="fin-kpi-label">Receita por dia</div>
