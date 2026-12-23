@@ -1757,6 +1757,28 @@ firebase.initializeApp({
 })
 const db = firebase.firestore()
 
+// ── UTM / origem do pedido (atribuição de campanhas) ──
+// Captura os parâmetros utm_* (e fbclid) da URL ao abrir o cardápio e guarda em
+// localStorage (last-touch: o último link que trouxe o cliente). Vão junto ao pedido.
+function captureUTMs() {
+  try {
+    const p = new URLSearchParams(location.search)
+    const found = {}
+    ;['utm_source','utm_medium','utm_campaign','utm_content','utm_term'].forEach(k => {
+      const v = p.get(k); if (v) found[k] = String(v).slice(0, 100)
+    })
+    const fbclid = p.get('fbclid'); if (fbclid) found.fbclid = String(fbclid).slice(0, 255)
+    if (Object.keys(found).length) {
+      found.ts = new Date().toISOString()
+      localStorage.setItem('hke_utm', JSON.stringify(found))
+    }
+  } catch (e) { /* localStorage/URL indisponível: ignora */ }
+}
+function getStoredUTMs() {
+  try { return JSON.parse(localStorage.getItem('hke_utm') || 'null') } catch (e) { return null }
+}
+captureUTMs()
+
 // Persistência offline: grava o pedido localmente na hora (durável) e sincroniza
 // sozinha depois — mesmo que o cliente já tenha saltado para o WhatsApp. Deve ser
 // habilitada antes de qualquer outra operação do Firestore.
@@ -1969,6 +1991,8 @@ document.getElementById('modalSend').addEventListener('click', () => {
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   }
   if (customer) orderData.customer = { phone: customer.phone || '', name: customer.name || '' }
+  const utm = getStoredUTMs()
+  if (utm) orderData.utm = utm   // origem da campanha (utm_source/medium/campaign/content) p/ atribuição
   if (coupon) {
     orderData.subtotal = grossTotal
     orderData.discount = { code: coupon.code, type: coupon.type, value: coupon.value,
