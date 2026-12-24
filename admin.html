@@ -3804,9 +3804,9 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
     const u = r.utm || null
     let key, label
     if (u && (u.utm_source || u.utm_campaign)) {
-      const src = u.utm_source || '?', camp = u.utm_campaign || '', cont = u.utm_content || ''
-      key = `${src}|${camp}|${cont}`
-      label = src + (camp ? ' · ' + camp : '') + (cont ? ' · ' + cont : '')
+      const src = u.utm_source || '?', camp = u.utm_campaign || ''
+      key = `${src}|${camp}`                          // agrupa por campanha (sem o anúncio/utm_content)
+      label = src + (camp ? ' · ' + camp : '')
     } else { key = 'organico'; label = 'orgânico / direto' }
     const a = utmAgg[key] || (utmAgg[key] = { label, pedidos: 0, receita: 0 })
     a.pedidos += 1; a.receita += r.fin.receita
