@@ -3798,6 +3798,31 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
     <td>${fmtBRL(totLucro)}</td><td>${pctPill(totMargem)}</td>
   </tr>`
 
+  // ── Atribuição por campanha (UTM): de onde veio cada pedido ──
+  const utmAgg = {}
+  rows.forEach(r => {
+    const u = r.utm || null
+    let key, label
+    if (u && (u.utm_source || u.utm_campaign)) {
+      const src = u.utm_source || '?', camp = u.utm_campaign || '', cont = u.utm_content || ''
+      key = `${src}|${camp}|${cont}`
+      label = src + (camp ? ' · ' + camp : '') + (cont ? ' · ' + cont : '')
+    } else { key = 'organico'; label = 'orgânico / direto' }
+    const a = utmAgg[key] || (utmAgg[key] = { label, pedidos: 0, receita: 0 })
+    a.pedidos += 1; a.receita += r.fin.receita
+  })
+  const utmRows = Object.values(utmAgg).sort((a, b) => b.receita - a.receita).map(a => {
+    const tk = a.pedidos > 0 ? a.receita / a.pedidos : 0
+    const icon = a.label.startsWith('meta') ? '📣' : a.label.startsWith('whatsapp') ? '💬' : a.label.startsWith('orgânico') ? '🌱' : '🏷️'
+    return `<tr>
+      <td>${icon} ${a.label}</td>
+      <td style="text-align:right">${a.pedidos}</td>
+      <td style="text-align:right">${fmtBRL(a.receita)}</td>
+      <td style="text-align:right">${fmtBRL(tk)}</td>
+      <td style="text-align:right;color:#888">${totReceita > 0 ? (a.receita / totReceita * 100).toFixed(0) : 0}%</td>
+    </tr>`
+  }).join('')
+
   el.innerHTML = `
     <div class="fin-section-title" style="margin-top:0">Resultado do período <span style="text-transform:none;letter-spacing:0;color:var(--gray2);font-weight:400">· ▲▼ vs período anterior</span></div>
     <div class="fin-kpi-row">
@@ -3900,6 +3925,16 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
           <td>${fmtBRL(totLucro)}</td><td>${marginBarFill(totMargem)}</td><td></td>
         </tr>
       </tbody>
+    </table></div>
+
+    <div class="fin-section-title">Atribuição por Campanha <span style="text-transform:none;letter-spacing:0;color:var(--gray2);font-weight:400">· por UTM — de onde veio cada pedido</span></div>
+    <div style="overflow-x:auto"><table class="fin-cat-table">
+      <thead><tr>
+        <th>Origem</th><th style="text-align:right">Pedidos</th>
+        <th style="text-align:right">Faturação</th><th style="text-align:right">Ticket médio</th>
+        <th style="text-align:right;color:#888">% receita</th>
+      </tr></thead>
+      <tbody>${utmRows || `<tr><td colspan="5" style="color:#666;text-align:center;padding:14px">Sem pedidos no período.</td></tr>`}</tbody>
     </table></div>
 
     <div class="fin-chart-card">
@@ -6474,7 +6509,14 @@ function openFinModal(orderId) {
 
   title.textContent = `Pedido · ${fmtDate(row.createdAt)} ${fmtTime(row.createdAt)}`
 
-  let html = `<table style="width:100%;border-collapse:collapse;font-size:13px">
+  const _u = row.utm
+  const _orig = (_u && (_u.utm_source || _u.utm_campaign))
+    ? `${_u.utm_source || '?'}${_u.utm_campaign ? ' · ' + _u.utm_campaign : ''}${_u.utm_content ? ' · ' + _u.utm_content : ''}`
+    : 'orgânico / direto'
+  const _oi = (_u && _u.utm_source === 'meta') ? '📣' : (_u && _u.utm_source === 'whatsapp') ? '💬' : (_u && _u.utm_source) ? '🏷️' : '🌱'
+
+  let html = `<div style="font-size:12px;color:#bbb;margin-bottom:10px">Origem: ${_oi} <strong style="color:#9ecbff">${_orig}</strong></div>
+  <table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead><tr style="color:var(--gray);border-bottom:1px solid #333;font-size:11px">
       <th style="text-align:left;padding:6px 6px">Item</th>
       <th style="text-align:center;padding:6px 4px">Qtd</th>
