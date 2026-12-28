@@ -1169,6 +1169,9 @@ input[type="number"]{-moz-appearance:textfield}
                 <option value="manual">Outro</option>
               </select>
             </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#9ecbff;cursor:pointer" title="Marque se este pedido veio da campanha paga de WhatsApp (atribuição de campanha)">
+              <input type="checkbox" id="manualCampanhaWp"> 💬 Veio da campanha de WhatsApp
+            </label>
           </div>
         </div>
 
@@ -2187,6 +2190,7 @@ function renderHoje(orders, weekStart, weekEnd) {
       ? `<button class="btn-edit" onclick="openEditOrder('${o.id}')">✎ Editar</button>` : ''
     const actions = o.status === 'pending'
       ? `<div class="order-actions">
+          <label style="font-size:11px;color:#9ecbff;display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-right:4px" title="Marque se o cliente veio do anúncio de WhatsApp (cartel 'Anúncio do facebook' na conversa)"><input type="checkbox" id="wpcamp-${o.id}"> 💬 Campanha WhatsApp</label>
           <button class="btn-confirm" onclick="updateStatus('${o.id}','confirmed')">✔ Confirmar</button>
           <button class="btn-cancel"  onclick="updateStatus('${o.id}','cancelled')">✕ Cancelar</button>
           ${editBtn}
@@ -2220,7 +2224,12 @@ function renderHoje(orders, weekStart, weekEnd) {
 
 async function updateStatus(id, status) {
   try {
-    await db.collection('orders').doc(id).update({ status })
+    const upd = { status }
+    if (status === 'confirmed') {
+      const wp = document.getElementById('wpcamp-' + id)
+      if (wp && wp.checked) upd.campanha = 'wp-conversao'   // marcado à mão: campanha de WhatsApp
+    }
+    await db.collection('orders').doc(id).update(upd)
   } catch(e) {
     console.error('updateStatus:', e)
   }
@@ -3807,6 +3816,8 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
       const src = u.utm_source || '?', camp = u.utm_campaign || ''
       key = `${src}|${camp}`                          // agrupa por campanha (sem o anúncio/utm_content)
       label = src + (camp ? ' · ' + camp : '')
+    } else if (r.campanha === 'wp-conversao') {        // marcado à mão (Semana ou Pedido Manual)
+      key = 'whatsapp|wp-conversao'; label = 'whatsapp · wp-conversao'
     } else { key = 'organico'; label = 'orgânico / direto' }
     const a = utmAgg[key] || (utmAgg[key] = { label, pedidos: 0, receita: 0 })
     a.pedidos += 1; a.receita += r.fin.receita
@@ -6112,6 +6123,8 @@ async function saveManualOrder() {
     source: document.getElementById('manualSource').value,
     createdAt: firebase.firestore.Timestamp.fromDate(new Date(dateVal))
   }
+  const _mcw = document.getElementById('manualCampanhaWp')
+  if (_mcw && _mcw.checked) orderData.campanha = 'wp-conversao'   // atribuição: campanha paga de WhatsApp
   if (name || phone) orderData.customer = { name, phone }
 
   try {
@@ -6510,10 +6523,13 @@ function openFinModal(orderId) {
   title.textContent = `Pedido · ${fmtDate(row.createdAt)} ${fmtTime(row.createdAt)}`
 
   const _u = row.utm
-  const _orig = (_u && (_u.utm_source || _u.utm_campaign))
-    ? `${_u.utm_source || '?'}${_u.utm_campaign ? ' · ' + _u.utm_campaign : ''}${_u.utm_content ? ' · ' + _u.utm_content : ''}`
-    : 'orgânico / direto'
-  const _oi = (_u && _u.utm_source === 'meta') ? '📣' : (_u && _u.utm_source === 'whatsapp') ? '💬' : (_u && _u.utm_source) ? '🏷️' : '🌱'
+  let _orig, _oi
+  if (_u && (_u.utm_source || _u.utm_campaign)) {
+    _orig = `${_u.utm_source || '?'}${_u.utm_campaign ? ' · ' + _u.utm_campaign : ''}${_u.utm_content ? ' · ' + _u.utm_content : ''}`
+    _oi = _u.utm_source === 'meta' ? '📣' : _u.utm_source === 'whatsapp' ? '💬' : '🏷️'
+  } else if (row.campanha === 'wp-conversao') {
+    _orig = 'whatsapp · wp-conversao (marcado à mão)'; _oi = '💬'
+  } else { _orig = 'orgânico / direto'; _oi = '🌱' }
 
   let html = `<div style="font-size:12px;color:#bbb;margin-bottom:10px">Origem: ${_oi} <strong style="color:#9ecbff">${_orig}</strong></div>
   <table style="width:100%;border-collapse:collapse;font-size:13px">
