@@ -2530,7 +2530,10 @@ function renderDetalhe(orders, statusCount, nonConfirmed, statusFilter) {
       g[k].qty += it.qty
       g[k].brl += netRec(fin, i, it)
     })
-    return { date: fmtDate(o.createdAt), time: fmtTime(o.createdAt), total: fin.receita, idx, status: o.status || 'pending', ...g }
+    const _ts = o.createdAt && o.createdAt.toMillis ? o.createdAt.toMillis()
+      : (o.createdAt && o.createdAt.toDate ? o.createdAt.toDate().getTime()
+      : (o.createdAt ? new Date(o.createdAt).getTime() : 0))
+    return { date: fmtDate(o.createdAt), time: fmtTime(o.createdAt), total: fin.receita, idx, status: o.status || 'pending', ts: _ts, ...g }
   })
 
   // Date subtotals
@@ -2594,8 +2597,11 @@ function renderDetalhe(orders, statusCount, nonConfirmed, statusFilter) {
 
   // Build pivot table rows
   let tableRows = ''
-  Object.entries(byDate).sort().forEach(([date, sub]) => {
-    orderRows.filter(r => r.date === date).forEach(r => {
+  const _dateTs = {}
+  orderRows.forEach(r => { _dateTs[r.date] = Math.max(_dateTs[r.date] || 0, r.ts) })
+  Object.keys(byDate).sort((a, b) => (_dateTs[b] || 0) - (_dateTs[a] || 0)).forEach(date => {
+    const sub = byDate[date]
+    orderRows.filter(r => r.date === date).sort((a, b) => b.ts - a.ts).forEach(r => {
       tableRows += `<tr class="order-row" onclick="openOrderModal(${r.idx})" title="Clique para ver os itens">
         <td>${r.date}</td><td>${r.time}</td><td>${statusBadge(r.status)}</td>
         ${ITEM_GROUPS.map(g => `<td style="text-align:right;line-height:1.6">${gFmt(r[g.key])}</td>`).join('')}
@@ -3819,8 +3825,12 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
     } else if (r.campanha === 'wp-conversao') {        // marcado à mão (Semana ou Pedido Manual)
       key = 'whatsapp|wp-conversao'; label = 'whatsapp · wp-conversao'
     } else { key = 'organico'; label = 'orgânico / direto' }
-    const a = utmAgg[key] || (utmAgg[key] = { label, pedidos: 0, receita: 0 })
+    const a = utmAgg[key] || (utmAgg[key] = { label, pedidos: 0, receita: 0, pratos: 0 })
     a.pedidos += 1; a.receita += r.fin.receita
+    r.fin.items.forEach(it => {
+      if (it.cat === 'pratos') a.pratos += it.qty       // pratos à la carte
+      a.pratos += comboPratosDoItem(it, prodBySku)      // + pratos dentro de combos
+    })
   })
   const utmRows = Object.values(utmAgg).sort((a, b) => b.receita - a.receita).map(a => {
     const tk = a.pedidos > 0 ? a.receita / a.pedidos : 0
@@ -3828,6 +3838,7 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
     return `<tr>
       <td>${icon} ${a.label}</td>
       <td style="text-align:right">${a.pedidos}</td>
+      <td style="text-align:right">${a.pratos}</td>
       <td style="text-align:right">${fmtBRL(a.receita)}</td>
       <td style="text-align:right">${fmtBRL(tk)}</td>
       <td style="text-align:right;color:#888">${totReceita > 0 ? (a.receita / totReceita * 100).toFixed(0) : 0}%</td>
@@ -3942,10 +3953,11 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
     <div style="overflow-x:auto"><table class="fin-cat-table">
       <thead><tr>
         <th>Origem</th><th style="text-align:right">Pedidos</th>
+        <th style="text-align:right">Pratos</th>
         <th style="text-align:right">Faturação</th><th style="text-align:right">Ticket médio</th>
         <th style="text-align:right;color:#888">% receita</th>
       </tr></thead>
-      <tbody>${utmRows || `<tr><td colspan="5" style="color:#666;text-align:center;padding:14px">Sem pedidos no período.</td></tr>`}</tbody>
+      <tbody>${utmRows || `<tr><td colspan="6" style="color:#666;text-align:center;padding:14px">Sem pedidos no período.</td></tr>`}</tbody>
     </table></div>
 
     <div class="fin-chart-card">
@@ -6165,6 +6177,15 @@ document.getElementById('manualCustName').addEventListener('change', () => {
   if (match && match.phone) document.getElementById('manualCustPhone').value = match.phone
 })
 
+// Marca/desmarca um pedido como "campanha WhatsApp" (correção manual da origem)
+async function setOrderCampanha(orderId, on) {
+  try {
+    await db.collection('orders').doc(orderId).update({ campanha: on ? 'wp-conversao' : '' })
+    const o = (detalheOrders || []).find(x => x.id === orderId)
+    if (o) { o.campanha = on ? 'wp-conversao' : ''; openOrderModal(detalheOrders.indexOf(o)) }
+  } catch (e) { alert('Erro ao atualizar origem: ' + e.message) }
+}
+
 function openOrderModal(idx) {
   const o = detalheOrders[idx]
   if (!o) return
@@ -6182,6 +6203,26 @@ function openOrderModal(idx) {
       <span class="order-modal-item-price">${fmtBRL(it.price * it.qty)}</span>
     </div>`).join('')
   document.getElementById('orderModalTotal').textContent = fmtBRL(o.total || 0)
+
+  // Canal de venda + origem (campanha), com edição manual
+  const _canal = CANAL_LABELS[o.source] || (o.source ? o.source : 'Cardápio Digital')
+  const _u = o.utm
+  let _origem, _autoUtm = false
+  if (_u && (_u.utm_source || _u.utm_campaign)) {
+    _origem = `📣 ${_u.utm_source || '?'}${_u.utm_campaign ? ' · ' + _u.utm_campaign : ''}`; _autoUtm = true
+  } else if (o.campanha === 'wp-conversao') {
+    _origem = '💬 whatsapp · wp-conversao'
+  } else { _origem = '🌱 orgânico / direto' }
+  const _editBtn = _autoUtm
+    ? `<span style="font-size:11px;color:#888">origem automática (UTM) — não editável</span>`
+    : (o.campanha === 'wp-conversao'
+        ? `<button onclick="setOrderCampanha('${o.id}', false)" style="background:none;border:1px solid #555;color:#aaa;border-radius:7px;padding:5px 10px;font-size:11px;cursor:pointer">↺ Marcar como orgânico</button>`
+        : `<button onclick="setOrderCampanha('${o.id}', true)" style="background:none;border:1px solid #9ecbff;color:#9ecbff;border-radius:7px;padding:5px 10px;font-size:11px;cursor:pointer">💬 Marcar como campanha WhatsApp</button>`)
+  document.getElementById('orderModalOrigem').innerHTML = `
+    <div style="background:rgba(255,255,255,.03);border:1px solid #333;border-radius:8px;padding:8px 12px;font-size:12px">
+      <div style="margin-bottom:5px"><span style="color:#888">Canal de venda:</span> <strong style="color:#eee">${_canal}</strong></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span><span style="color:#888">Origem:</span> <strong style="color:#9ecbff">${_origem}</strong></span> ${_editBtn}</div>
+    </div>`
 
   // edição de data/hora do pedido
   const dt = o.createdAt?.toDate ? o.createdAt.toDate() : new Date(o.createdAt)
@@ -6802,6 +6843,7 @@ function renderConsumoTable(el, agg) {
       <span>Total</span>
       <span id="orderModalTotal"></span>
     </div>
+    <div id="orderModalOrigem" style="margin-top:12px"></div>
     <div id="orderModalDateEdit" style="margin-top:14px"></div>
     <div id="orderModalActions" style="margin-top:16px"></div>
   </div>
