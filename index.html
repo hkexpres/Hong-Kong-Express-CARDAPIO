@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hong Kong Express — Cardápio</title>
+<!-- Meta Pixel Code -->
+<script>
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init','1734978915081309');
+fbq('track','PageView');
+</script>
+<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=1734978915081309&ev=PageView&noscript=1"/></noscript>
+<!-- End Meta Pixel Code -->
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700;900&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -1373,6 +1381,7 @@ function addItem(name, price, btnEl, sku){
   else cart[k] = { name, price, qty: 1, ...(sku ? {sku} : {}) }
   saveCart()
   renderCart()
+  fbTrack('AddToCart', { content_name: name, value: price, currency: 'BRL' })
   if(btnEl){
     btnEl.classList.remove('pulse')
     void btnEl.offsetWidth
@@ -1771,8 +1780,36 @@ function captureUTMs() {
     if (Object.keys(found).length) {
       found.ts = new Date().toISOString()
       localStorage.setItem('hke_utm', JSON.stringify(found))
+      if (found.utm_source) sessionStorage.setItem('hke_utm_source', found.utm_source)
     }
   } catch (e) { /* localStorage/URL indisponível: ignora */ }
+}
+
+// Meta Pixel — wrapper seguro (se o Pixel estiver bloqueado, não quebra o cardápio)
+function fbTrack(ev, params) { try { if (window.fbq) fbq('track', ev, params || {}) } catch (e) {} }
+
+// ViewContent: dispara 1× por prato quando o card entra na tela (scroll-into-view)
+const _vcSeen = new Set()
+function initViewContentPixel() {
+  if (!('IntersectionObserver' in window)) return
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return
+      const card = en.target
+      io.unobserve(card)
+      const nameEl = card.querySelector('.plate-name')
+      const name = nameEl ? nameEl.textContent.replace(/\s+/g, ' ').trim() : ''
+      if (!name || _vcSeen.has(name)) return
+      _vcSeen.add(name)
+      let val = 0
+      card.querySelectorAll('.pchip-price').forEach(p => {
+        const n = parsePrice(p.textContent)
+        if (n && (val === 0 || n < val)) val = n
+      })
+      fbTrack('ViewContent', { content_name: name, value: val || undefined, currency: 'BRL' })
+    })
+  }, { threshold: 0.6 })
+  document.querySelectorAll('.plate-card').forEach(c => io.observe(c))
 }
 function getStoredUTMs() {
   try { return JSON.parse(localStorage.getItem('hke_utm') || 'null') } catch (e) { return null }
@@ -1796,6 +1833,7 @@ const persistenceReady = db.enablePersistence({ synchronizeTabs: true })
     catch (e2) { console.warn('syncPrices (tentativa 2):', e2.message) }
   } finally {
     injectButtons()
+    initViewContentPixel()
     renderCart()
   }
 })()
@@ -1820,6 +1858,11 @@ document.getElementById('cartCheckoutBtn').addEventListener('click', e => {
   e.stopPropagation()
   const keys = Object.keys(cart)
   if (!keys.length) return
+  fbTrack('InitiateCheckout', {
+    value: keys.reduce((a, k) => a + cart[k].qty * cart[k].price, 0),
+    currency: 'BRL',
+    num_items: keys.reduce((a, k) => a + cart[k].qty, 0)
+  })
 
   // populate items list
   modalItemsEl.innerHTML = ''
@@ -2017,6 +2060,13 @@ document.getElementById('modalSend').addEventListener('click', () => {
     msg += `\n🎟️ Cupom ${coupon.code}: -${fmtBRL(discount)}`
   }
   msg += `\n*Total: ${fmtBRL(total)}*`
+  // Origem da campanha (utm_source) ao final da mensagem, se houver
+  let _utmSrc = ''
+  try { _utmSrc = sessionStorage.getItem('hke_utm_source') || '' } catch (e) {}
+  if (!_utmSrc) { const _u = getStoredUTMs(); _utmSrc = (_u && _u.utm_source) || '' }
+  if (_utmSrc) msg += `\n\nOrigem: ${_utmSrc}`
+  // Meta Pixel: Purchase ANTES de abrir o WhatsApp (para não perder o evento)
+  fbTrack('Purchase', { value: total, currency: 'BRL' })
   const waUrl = 'https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent(msg)
   const waWin = window.open(waUrl, '_blank')
   if (!waWin) window.location.href = waUrl
