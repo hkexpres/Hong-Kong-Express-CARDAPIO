@@ -2138,7 +2138,7 @@ function renderHoje(orders, weekStart, weekEnd) {
   if (prevPendingCount >= 0 && pending.length > prevPendingCount) playNotification()
   prevPendingCount = pending.length
 
-  const faturadoBRL    = confirmed.reduce((a, o) => a + (o.total || 0), 0)
+  const faturadoBRL    = confirmed.reduce((a, o) => a + (o.cortesia ? 0 : (o.total || 0)), 0)
   const faturadoPlatos = confirmed.reduce((a, o) => a + (o.items || []).reduce((b, it) => b + it.qty, 0), 0)
   const canceladoBRL   = cancelled.reduce((a, o) => a + (o.total || 0), 0)
 
@@ -2186,32 +2186,41 @@ function renderHoje(orders, weekStart, weekEnd) {
     const statusLabel = o.status === 'confirmed' ? '● CONFIRMADO' : o.status === 'cancelled' ? '● CANCELADO' : '● PENDENTE'
     const cupomTag = (o.discount && o.discount.code)
       ? `<div style="margin-top:3px"><span style="display:inline-block;background:rgba(240,192,96,.15);color:#F0C060;border:1px solid rgba(240,192,96,.4);border-radius:10px;padding:2px 9px;font-size:11px;font-weight:700">🎟️ ${o.discount.code} · −${fmtBRL(o.discount.amount || 0)}</span></div>` : ''
+    const cortesiaTag = o.cortesia
+      ? `<div style="margin-top:3px"><span style="display:inline-block;background:rgba(240,192,96,.12);color:#F0C060;border:1px solid rgba(240,192,96,.4);border-radius:10px;padding:2px 9px;font-size:11px;font-weight:700">🎁 Cortesia (R$ 0)${o.cortesiaMotivo ? ' · ' + o.cortesiaMotivo : ''}</span></div>` : ''
     const editBtn = o.status !== 'cancelled'
       ? `<button class="btn-edit" onclick="openEditOrder('${o.id}')">✎ Editar</button>` : ''
+    const cortBtn = o.status !== 'cancelled'
+      ? (o.cortesia
+          ? `<button class="btn-edit" onclick="revertCortesia('${o.id}')" title="Reverter cortesia">↺ Cortesia</button>`
+          : `<button class="btn-edit" onclick="promptCortesia('${o.id}')" title="Marcar como cortesia (R$ 0)">🎁 Cortesia</button>`)
+      : ''
     const actions = o.status === 'pending'
       ? `<div class="order-actions">
           <label style="font-size:11px;color:#9ecbff;display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-right:4px" title="Marque se o cliente veio do anúncio de WhatsApp (cartel 'Anúncio do facebook' na conversa)"><input type="checkbox" id="wpcamp-${o.id}"> 💬 Campanha WhatsApp</label>
           <button class="btn-confirm" onclick="updateStatus('${o.id}','confirmed')">✔ Confirmar</button>
           <button class="btn-cancel"  onclick="updateStatus('${o.id}','cancelled')">✕ Cancelar</button>
+          ${cortBtn}
           ${editBtn}
         </div>`
-      : (editBtn ? `<div class="order-actions">${editBtn}</div>` : '')
+      : (o.status !== 'cancelled' ? `<div class="order-actions">${cortBtn}${editBtn}</div>` : '')
     return `
       <div class="order-card">
         <div class="order-card-header">
           <span class="order-time">${time} ${cliente}</span>
-          <span class="order-total">${fmtBRL(o.total)}</span>
+          <span class="order-total">${fmtBRL(o.cortesia ? 0 : o.total)}</span>
           <span class="order-status ${statusClass}">${statusLabel}</span>
         </div>
         <div class="order-items">${itemsStr}</div>
         ${cupomTag}
+        ${cortesiaTag}
         ${actions}
       </div>`
   }
 
   list.innerHTML = groups.map(g => {
     const dConf = g.orders.filter(o => o.status === 'confirmed')
-    const dBRL  = dConf.reduce((a, o) => a + (o.total || 0), 0)
+    const dBRL  = dConf.reduce((a, o) => a + (o.cortesia ? 0 : (o.total || 0)), 0)
     const dPend = g.orders.filter(o => o.status === 'pending').length
     const pendTag = dPend > 0 ? `<span style="color:var(--pending);font-weight:700">${dPend} pendente${dPend > 1 ? 's' : ''}</span> · ` : ''
     const header = `<div class="hoje-day-header" style="display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08)">
@@ -2644,9 +2653,25 @@ function renderDetalhe(orders, statusCount, nonConfirmed, statusFilter) {
       <span>Produtos: <strong style="color:var(--white);font-size:15px">${totalUnits}</strong></span>
     </div>`
 
+  // Resumo de cortesias (vendas R$ 0 com custo)
+  let cortN = 0, cortPerdido = 0
+  const cortMot = {}
+  fins.forEach(f => {
+    if (!f.cortesia) return
+    cortN++; cortPerdido += (f.valorNaoFaturado || 0)
+    const m = f.cortesiaMotivo || 'Sem motivo'
+    cortMot[m] = (cortMot[m] || 0) + 1
+  })
+  const cortBox = cortN > 0 ? `
+    <div style="background:rgba(240,192,96,.06);border:1px solid rgba(240,192,96,.3);border-radius:12px;padding:12px 16px;margin-bottom:14px;font-size:13px">
+      <div style="margin-bottom:4px">🎁 <strong style="color:#F0C060">${cortN} pedido${cortN > 1 ? 's' : ''} cortesia (R$ 0)</strong> · valor não faturado: <strong style="color:#F0C060">${fmtBRL(cortPerdido)}</strong></div>
+      <div style="color:#aaa;font-size:12px">Motivos: ${Object.entries(cortMot).sort((a, b) => b[1] - a[1]).map(([m, n]) => m + ' (' + n + ')').join(' · ')}</div>
+    </div>` : ''
+
   el.innerHTML = `
     ${banner}
     ${kpiBar}
+    ${cortBox}
     <div class="detalhe-bottom">
       <div class="summary-card">
         <div class="summary-card-title">Subtotal por item</div>
@@ -2710,7 +2735,7 @@ function buildCanalDonut(orders) {
   const byCanal = {}
   ;(orders || []).forEach(o => {
     const k = canalDe(o)
-    byCanal[k] = (byCanal[k] || 0) + (o.total || 0)
+    byCanal[k] = (byCanal[k] || 0) + (o.cortesia ? 0 : (o.total || 0))
   })
   const items = Object.entries(byCanal).map(([name, brl]) => ({ name, brl })).sort((a, b) => b.brl - a.brl)
   const total = items.reduce((a, d) => a + d.brl, 0)
@@ -3594,9 +3619,19 @@ function calcOrderFinance(order, prodBySku, prodByName, fichaByProdId, insumoMap
   }
   receita = receitaBruta - desconto
   custo += perOrderCost
+  // Cortesia (venda sem valor comercial): receita = 0, custo de produção mantém-se.
+  // valorNaoFaturado = o que teria sido faturado (p/ relatório). Conta como pedido.
+  const cortesia = order.cortesia === true
+  let valorNaoFaturado = 0
+  if (cortesia) {
+    valorNaoFaturado = receita
+    receita = 0
+    items.forEach(it => { it.receita = 0; it.lucro = -it.custo; it.margem = 0 })
+  }
   return { receita, receitaBruta, desconto, custo,
            lucro: receita - custo, margem: receita > 0 ? (receita - custo) / receita * 100 : 0,
-           items, perOrderCost }
+           items, perOrderCost,
+           cortesia, cortesiaMotivo: order.cortesiaMotivo || '', valorNaoFaturado }
 }
 
 function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap, prev) {
@@ -3845,6 +3880,22 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
     </tr>`
   }).join('')
 
+  // ── Cortesias: vendas R$ 0 que mantêm o custo (por motivo) ──
+  const cortAgg = {}
+  let cortN = 0, cortPerdido = 0, cortCusto = 0
+  rows.forEach(r => {
+    if (!r.fin.cortesia) return
+    cortN++; cortPerdido += (r.fin.valorNaoFaturado || 0); cortCusto += (r.fin.custo || 0)
+    const m = r.fin.cortesiaMotivo || 'Sem motivo'
+    const a = cortAgg[m] || (cortAgg[m] = { motivo: m, n: 0, perdido: 0, custo: 0 })
+    a.n++; a.perdido += (r.fin.valorNaoFaturado || 0); a.custo += (r.fin.custo || 0)
+  })
+  const ticketSemCortesia = (nPedidos - cortN) > 0 ? totReceita / (nPedidos - cortN) : 0
+  const cortRows = Object.values(cortAgg).sort((a, b) => b.custo - a.custo).map(a =>
+    `<tr><td>🎁 ${a.motivo}</td><td style="text-align:right">${a.n}</td>
+      <td style="text-align:right;color:#F0C060">${fmtBRL(a.perdido)}</td>
+      <td style="text-align:right;color:#F44336">${fmtBRL(a.custo)}</td></tr>`).join('')
+
   el.innerHTML = `
     <div class="fin-section-title" style="margin-top:0">Resultado do período <span style="text-transform:none;letter-spacing:0;color:var(--gray2);font-weight:400">· ▲▼ vs período anterior</span></div>
     <div class="fin-kpi-row">
@@ -3890,7 +3941,7 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
       <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)">
         <div class="fin-kpi-label">Ticket médio</div>
         <div class="fin-kpi-val" style="color:var(--white)">${fmtBRL(ticketMedio)}${finDelta(ticketMedio, prev && prev.ticket)}</div>
-        <div class="fin-kpi-sub">receita ÷ ${nPedidos} pedido${nPedidos !== 1 ? 's' : ''}</div>
+        <div class="fin-kpi-sub">receita ÷ ${nPedidos} pedido${nPedidos !== 1 ? 's' : ''}${cortN > 0 ? ` · sem cortesias ${fmtBRL(ticketSemCortesia)}` : ''}</div>
       </div>
       <div class="fin-kpi" style="border-color:rgba(240,232,112,0.25)" title="Lucro BRUTO por pedido = (receita − custo de produção) ÷ nº de pedidos. Antes dos custos fixos.">
         <div class="fin-kpi-label">Lucro por pedido <span style="color:var(--gray2);font-weight:400;text-transform:none;letter-spacing:0">· bruto</span></div>
@@ -3959,6 +4010,21 @@ function renderFinancas(orders, prodBySku, prodByName, fichaByProdId, insumoMap,
       </tr></thead>
       <tbody>${utmRows || `<tr><td colspan="6" style="color:#666;text-align:center;padding:14px">Sem pedidos no período.</td></tr>`}</tbody>
     </table></div>
+    ${cortN > 0 ? `
+    <div class="fin-section-title">Cortesias <span style="text-transform:none;letter-spacing:0;color:var(--gray2);font-weight:400">· vendas R$ 0 — custo sem receita</span></div>
+    <div style="overflow-x:auto"><table class="fin-cat-table">
+      <thead><tr>
+        <th>Motivo</th><th style="text-align:right">Pedidos</th>
+        <th style="text-align:right">Valor não faturado</th><th style="text-align:right">Custo</th>
+      </tr></thead>
+      <tbody>${cortRows}
+        <tr><td>TOTAL</td><td style="text-align:right">${cortN}</td>
+          <td style="text-align:right;color:#F0C060">${fmtBRL(cortPerdido)}</td>
+          <td style="text-align:right;color:#F44336">${fmtBRL(cortCusto)}</td></tr>
+      </tbody>
+    </table></div>
+    <div style="font-size:12px;color:#888;margin-top:6px">Impacto no lucro: <strong style="color:#F44336">−${fmtBRL(cortCusto)}</strong> de custo sem receita · <strong style="color:#F0C060">${fmtBRL(cortPerdido)}</strong> de valor não faturado (preço cheio). Degustação/brinde = investimento; erro/retrabalho = desperdício a reduzir.</div>
+    ` : ''}
 
     <div class="fin-chart-card">
       <div class="fin-section-title" style="margin-top:0">Evolução Mensal — Receita · Custo · Lucro</div>
@@ -6177,6 +6243,35 @@ document.getElementById('manualCustName').addEventListener('change', () => {
   if (match && match.phone) document.getElementById('manualCustPhone').value = match.phone
 })
 
+// ── Cortesia: venda sem valor comercial (R$ 0) que mantém o custo de produção ──
+const CORTESIA_MOTIVOS = ['Degustação', 'Brinde / Cortesia', 'Staff / Funcionário', 'Erro / Retrabalho', 'Influencer / Permuta', 'Outro']
+let _cortesiaTargetId = null
+function promptCortesia(orderId) {
+  _cortesiaTargetId = orderId
+  const sel = document.getElementById('cortesiaMotivoSel')
+  if (sel) sel.innerHTML = CORTESIA_MOTIVOS.map(m => `<option value="${m}">${m}</option>`).join('')
+  const m = document.getElementById('cortesiaModal'); if (m) m.style.display = 'flex'
+}
+function closeCortesia() { const m = document.getElementById('cortesiaModal'); if (m) m.style.display = 'none'; _cortesiaTargetId = null }
+async function confirmCortesia() {
+  const id = _cortesiaTargetId; if (!id) return
+  const sel = document.getElementById('cortesiaMotivoSel')
+  const motivo = (sel && sel.value) || 'Outro'
+  try {
+    await db.collection('orders').doc(id).update({ cortesia: true, cortesiaMotivo: motivo })
+    closeCortesia()
+    if (typeof closeOrderModal === 'function') closeOrderModal()
+    if (typeof loadDetalhe === 'function') loadDetalhe()   // Vendas refaz; Semana atualiza via onSnapshot
+  } catch (e) { alert('Erro ao marcar cortesia: ' + e.message) }
+}
+async function revertCortesia(orderId) {
+  try {
+    await db.collection('orders').doc(orderId).update({ cortesia: false, cortesiaMotivo: '' })
+    if (typeof closeOrderModal === 'function') closeOrderModal()
+    if (typeof loadDetalhe === 'function') loadDetalhe()
+  } catch (e) { alert('Erro ao reverter cortesia: ' + e.message) }
+}
+
 // Marca/desmarca um pedido como "campanha WhatsApp" (correção manual da origem)
 async function setOrderCampanha(orderId, on) {
   try {
@@ -6218,10 +6313,16 @@ function openOrderModal(idx) {
     : (o.campanha === 'wp-conversao'
         ? `<button onclick="setOrderCampanha('${o.id}', false)" style="background:none;border:1px solid #555;color:#aaa;border-radius:7px;padding:5px 10px;font-size:11px;cursor:pointer">↺ Marcar como orgânico</button>`
         : `<button onclick="setOrderCampanha('${o.id}', true)" style="background:none;border:1px solid #9ecbff;color:#9ecbff;border-radius:7px;padding:5px 10px;font-size:11px;cursor:pointer">💬 Marcar como campanha WhatsApp</button>`)
+  const _cort = o.cortesia === true
+  const _cortBtn = _cort
+    ? `<button onclick="revertCortesia('${o.id}')" style="background:none;border:1px solid #555;color:#aaa;border-radius:7px;padding:5px 10px;font-size:11px;cursor:pointer">↺ Reverter cortesia</button>`
+    : `<button onclick="promptCortesia('${o.id}')" style="background:none;border:1px solid #F0C060;color:#F0C060;border-radius:7px;padding:5px 10px;font-size:11px;cursor:pointer">🎁 Marcar cortesia (R$ 0)</button>`
   document.getElementById('orderModalOrigem').innerHTML = `
     <div style="background:rgba(255,255,255,.03);border:1px solid #333;border-radius:8px;padding:8px 12px;font-size:12px">
       <div style="margin-bottom:5px"><span style="color:#888">Canal de venda:</span> <strong style="color:#eee">${_canal}</strong></div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span><span style="color:#888">Origem:</span> <strong style="color:#9ecbff">${_origem}</strong></span> ${_editBtn}</div>
+      ${_cort ? `<div style="margin-top:6px"><span style="color:#888">Cortesia:</span> <strong style="color:#F0C060">🎁 Sim · ${o.cortesiaMotivo || 'sem motivo'}</strong> <span style="color:#888">(receita R$ 0)</span></div>` : ''}
+      <div style="margin-top:8px">${_cortBtn}</div>
     </div>`
 
   // edição de data/hora do pedido
@@ -6846,6 +6947,19 @@ function renderConsumoTable(el, agg) {
     <div id="orderModalOrigem" style="margin-top:12px"></div>
     <div id="orderModalDateEdit" style="margin-top:14px"></div>
     <div id="orderModalActions" style="margin-top:16px"></div>
+  </div>
+</div>
+
+<!-- MODAL: marcar cortesia (R$ 0) -->
+<div id="cortesiaModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center" onclick="if(event.target===this)closeCortesia()">
+  <div style="background:#1e1e1e;border:1px solid #444;border-radius:12px;max-width:380px;width:92%;padding:18px">
+    <div class="fin-config-title" style="margin:0 0 4px">🎁 Marcar como cortesia (R$ 0)</div>
+    <div class="fin-config-sub" style="margin-bottom:12px">A receita fica R$ 0, mas o custo de produção continua contando. Escolha o motivo:</div>
+    <select id="cortesiaMotivoSel" class="art-inp" style="width:100%;margin-bottom:14px"></select>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <button class="art-btn" onclick="closeCortesia()">Cancelar</button>
+      <button class="art-btn art-btn-primary" onclick="confirmCortesia()">✓ Marcar cortesia</button>
+    </div>
   </div>
 </div>
 
