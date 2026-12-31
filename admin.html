@@ -2221,11 +2221,12 @@ function renderHoje(orders, weekStart, weekEnd) {
   list.innerHTML = groups.map(g => {
     const dConf = g.orders.filter(o => o.status === 'confirmed')
     const dBRL  = dConf.reduce((a, o) => a + (o.cortesia ? 0 : (o.total || 0)), 0)
+    const dPratos = dConf.reduce((a, o) => a + countPorcoes(o.items), 0)   // pratos do dia (confirmados; inclui cortesias)
     const dPend = g.orders.filter(o => o.status === 'pending').length
     const pendTag = dPend > 0 ? `<span style="color:var(--pending);font-weight:700">${dPend} pendente${dPend > 1 ? 's' : ''}</span> · ` : ''
     const header = `<div class="hoje-day-header" style="display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08)">
       <span style="font-family:'Montserrat',sans-serif;font-weight:700;font-size:14px;color:var(--white);text-transform:capitalize">${dayLabel(g.date)}</span>
-      <span style="font-size:12px;color:var(--gray)">${pendTag}${g.orders.length} pedido${g.orders.length > 1 ? 's' : ''} · ${fmtBRL(dBRL)} faturado</span>
+      <span style="font-size:12px;color:var(--gray)">${pendTag}${g.orders.length} pedido${g.orders.length > 1 ? 's' : ''} · ${dPratos} prato${dPratos !== 1 ? 's' : ''} · ${fmtBRL(dBRL)} faturado</span>
     </div>`
     return header + g.orders.map(cardHtml).join('')
   }).join('')
